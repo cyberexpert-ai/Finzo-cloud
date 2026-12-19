@@ -35,6 +35,14 @@ async function main() {
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set');
   const ssl = process.env.DATABASE_SSL === 'false' ? false : (process.env.NODE_ENV === 'production' || process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false);
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, ssl });
+  try {
+    const h = new URL(process.env.DATABASE_URL).host;
+    const t = await pool.query("SELECT string_agg(table_name, ', ' ORDER BY table_name) AS t FROM information_schema.tables WHERE table_schema='public'");
+    console.log('database host:', h);
+    console.log('tables already in public schema:', (t.rows[0] && t.rows[0].t) || '(none)');
+    const c = await pool.query("SELECT string_agg(column_name, ', ') AS c FROM information_schema.columns WHERE table_schema='public' AND table_name='users'");
+    if (c.rows[0] && c.rows[0].c) console.log('existing users table columns:', c.rows[0].c);
+  } catch (e) { console.log('diagnostic skipped:', e.message); }
   await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
 
   const files = fs.existsSync(migDir) ? fs.readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort() : [];
@@ -60,4 +68,10 @@ async function main() {
   }
   await pool.end();
 }
-main().catch((e) => { console.error('MIGRATION FAILED:', e.message); process.exit(1); });
+main().catch((e) => {
+  console.error('MIGRATION FAILED:', e.message);
+  if (e.position) console.error('error position in SQL file:', e.position);
+  if (e.where) console.error('where:', e.where);
+  if (e.hint) console.error('hint:', e.hint);
+  process.exit(1);
+});
