@@ -7,12 +7,15 @@ const helmetMw = helmet({
   contentSecurityPolicy: {
     useDefaults: true,
     directives: {
-      'script-src': ["'self'", 'https://telegram.org'],
-      'img-src': ["'self'", 'data:', 'blob:'],
-      'connect-src': ["'self'", 'ws:', 'wss:'],
+      'script-src': ["'self'", 'https://telegram.org', 'https://www.gstatic.com', 'https://apis.google.com'],
+      'img-src': ["'self'", 'data:', 'blob:', 'https://*.googleusercontent.com'],
+      'media-src': ["'self'", 'blob:', 'data:'],
+      'frame-src': ["'self'", 'https://*.firebaseapp.com', 'https://accounts.google.com'],
+      'connect-src': ["'self'", 'ws:', 'wss:', 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://www.googleapis.com', 'https://firebaseinstallations.googleapis.com'],
       'frame-ancestors': ["'self'", 'https://web.telegram.org', 'https://*.telegram.org'],
     },
   },
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' }, // required for the Google sign-in popup
   frameguard: false, // Mini App must be framable by Telegram; CSP frame-ancestors above governs
 });
 

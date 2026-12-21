@@ -4,6 +4,8 @@
 const db = require('../db');
 const { encrypt, decrypt, maskAccount } = require('./crypto');
 const { notify } = require('./notify');
+const ids = require('./ids');
+const features = require('./features');
 
 class AppError extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
 
@@ -73,11 +75,18 @@ async function requestWithdrawal(userId, bankAccountId, amount, idempotencyKey) 
   const min = Number(await db.getSetting('min_withdrawal', 100));
   const max = Number(await db.getSetting('max_withdrawal', 50000));
   const fee = Number(await db.getSetting('withdrawal_fee', 0));
+  if (!(await features.isEnabled('withdrawals'))) throw new AppError('Withdrawals are currently disabled');
+  const gstCfg = await features.gstSettings();
+  const gst = gstCfg.onWithdrawal ? features.gstOf(amount, gstCfg.percent) : 0;
+  const net = features.round2(amount - fee - gst);
+  if (!(net > 0)) throw new AppError('Amount is too small after fee and GST');
   if (!(amount >= min)) throw new AppError(`Minimum withdrawal is ${min}`);
   if (amount > max) throw new AppError(`Maximum withdrawal is ${max}`);
   const w = await db.tx(async (c) => {
-    const acct = (await c.query('SELECT id FROM bank_accounts WHERE id=$1 AND user_id=$2', [bankAccountId, userId])).rows[0];
+    const acct = (await c.query('SELECT id, method FROM bank_accounts WHERE id=$1 AND user_id=$2', [bankAccountId, userId])).rows[0];
     if (!acct) throw new AppError('Payout account not found', 404);
+    const enabledMethods = await db.getSetting('supported_payment_methods', ['bank', 'upi'], c);
+    if (!enabledMethods.includes(acct.method)) throw new AppError(`${acct.method.toUpperCase()} withdrawals are not available right now`);
     if (idempotencyKey) {
       const dup = (await c.query('SELECT * FROM withdrawals WHERE idempotency_key=$1 AND user_id=$2', [idempotencyKey, userId])).rows[0];
       if (dup) return dup;
@@ -86,18 +95,18 @@ async function requestWithdrawal(userId, bankAccountId, amount, idempotencyKey) 
     if (Number(wallet.available) < amount) throw new AppError('Insufficient available balance');
     const code = 'WD' + (await c.query("SELECT nextval('txn_seq') n")).rows[0].n;
     const row = (await c.query(
-      `INSERT INTO withdrawals(withdrawal_code,user_id,bank_account_id,amount,fee,idempotency_key) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [code, userId, bankAccountId, amount, fee, idempotencyKey || null])).rows[0];
+      `INSERT INTO withdrawals(withdrawal_code,user_id,bank_account_id,amount,fee,idempotency_key,order_id,gst_amount,net_amount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [code, userId, bankAccountId, amount, fee, idempotencyKey || null, ids.orderId(), gst, net])).rows[0];
     await c.query('UPDATE wallets SET available=available-$2, hold=hold+$2, updated_at=now() WHERE user_id=$1', [userId, amount]);
     await recordTxn(c, { userId, type: 'withdrawal_hold', amount, withdrawalId: row.id, idempotencyKey: `wdhold:${row.id}` });
-    await notify(userId, 'withdrawal_requested', 'Withdrawal requested', `${code} for ${amount} is pending review.`, { dedupeKey: `wd-req:${row.id}`, q: c });
+    await notify(userId, 'withdrawal_requested', 'Withdrawal requested', `${code} for ${amount} is pending review. You will receive ${net} after fee ${fee} and GST ${gst}.`, { dedupeKey: `wd-req:${row.id}`, q: c });
     return row;
   });
   return w;
 }
 
 /** Admin processing. action: processing | approve | reject | paid */
-async function processWithdrawal(withdrawalId, action, { adminId, reason, reference }) {
+async function processWithdrawal(withdrawalId, action, { adminId, reason, reference, proofPath = null }) {
   return db.tx(async (c) => {
     const w = (await c.query('SELECT * FROM withdrawals WHERE id=$1 FOR UPDATE', [withdrawalId])).rows[0];
     if (!w) throw new AppError('Withdrawal not found', 404);
@@ -118,7 +127,8 @@ async function processWithdrawal(withdrawalId, action, { adminId, reason, refere
       await notify(w.user_id, 'withdrawal_rejected', 'Withdrawal rejected', `${w.withdrawal_code} rejected. Reason: ${reason}`, { dedupeKey: `wd-rej:${w.id}`, q: c });
     } else if (action === 'paid' && w.status === 'approved') {
       if (!reference) throw new AppError('Payment reference required');
-      await c.query(`UPDATE withdrawals SET status='paid', payment_reference=$2, paid_at=now(), processed_by=$3, updated_at=now() WHERE id=$1`, [w.id, reference, adminId]);
+      await c.query(`UPDATE withdrawals SET status='paid', payment_reference=$2, paid_at=now(), processed_by=$3, proof_path=COALESCE($4,proof_path), updated_at=now() WHERE id=$1`, [w.id, reference, adminId, proofPath]);
+      await c.query(`INSERT INTO background_jobs(type,payload) VALUES ('channel_post',$1)`, [JSON.stringify({ kind: 'withdrawal', id: w.id })]);
       await c.query('UPDATE wallets SET hold=hold-$2, withdrawn=withdrawn+$2, updated_at=now() WHERE user_id=$1', [w.user_id, w.amount]);
       await recordTxn(c, { userId: w.user_id, type: 'withdrawal_paid', amount: w.amount, withdrawalId: w.id, reference, idempotencyKey: `wdpaid:${w.id}` });
       const acct = (await c.query('SELECT masked, holder_name FROM bank_accounts WHERE id=$1', [w.bank_account_id])).rows[0];
@@ -134,4 +144,4 @@ async function revealAccountForAdmin(bankAccountId) { // only called from financ
   return { holder_name: r.holder_name, method: r.method, ...decrypt(r.encrypted_details) };
 }
 
-module.exports = { AppError, lockWallet, credit, adminAdjust, getWallet, saveBankAccount, requestWithdrawal, processWithdrawal, revealAccountForAdmin };
+module.exports = { AppError, recordTxn, lockWallet, credit, adminAdjust, getWallet, saveBankAccount, requestWithdrawal, processWithdrawal, revealAccountForAdmin };

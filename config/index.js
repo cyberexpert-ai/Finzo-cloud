@@ -13,12 +13,18 @@ module.exports = {
   sessionSecret: env.SESSION_SECRET || 'dev-only-change-me',
   dataEncryptionKey: env.DATA_ENCRYPTION_KEY || '', // 64 hex chars (32 bytes)
   bots: {
-    sellerToken: env.BOT_TOKEN || '',
-    supportToken: env.SUPPORT_BOT_TOKEN || '',
+    sellerToken: env.BOT_TOKEN || env.SELLER_BOT_TOKEN || env.TELEGRAM_BOT_TOKEN || '',
+    supportToken: env.SUPPORT_BOT_TOKEN || env.TELEGRAM_SUPPORT_BOT_TOKEN || '',
     mode: env.BOT_MODE || 'polling', // polling | webhook (never both)
     webhookSecret: env.TELEGRAM_WEBHOOK_SECRET || '',
-    sellerUsername: env.TELEGRAM_SELLER_USERNAME || '',
-    supportUsername: env.TELEGRAM_SUPPORT_USERNAME || '',
+    sellerUsername: (env.TELEGRAM_SELLER_USERNAME || env.SELLER_BOT_USERNAME || '').replace(/^@/, ''),
+    supportUsername: (env.TELEGRAM_SUPPORT_USERNAME || env.SUPPORT_BOT_USERNAME || '').replace(/^@/, ''),
+  },
+  notifier: { // separate send-only bot (e.g. @JoinAlertRobot) for channel announcements
+    token: env.NOTIFIER_BOT_TOKEN || '',
+    username: env.NOTIFIER_BOT_USERNAME || '',
+    withdrawalChannel: env.WITHDRAWAL_CHANNEL_ID || '',
+    signupChannel: env.SIGNUP_CHANNEL_ID || '',
   },
   superAdminTelegramId: env.ADMIN_TELEGRAM_ID || '',
   email: {

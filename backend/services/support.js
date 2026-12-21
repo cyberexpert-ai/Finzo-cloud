@@ -4,8 +4,9 @@ const db = require('../db');
 const { notify } = require('./notify');
 const realtime = require('./realtime');
 const { AppError } = require('./wallet');
+const ids = require('./ids');
 
-const CATEGORIES = ['listing', 'payment', 'withdrawal', 'account', 'technical', 'other'];
+const CATEGORIES = ['listing', 'payment', 'withdrawal', 'account', 'technical', 'other', 'giftcard'];
 
 async function createTicket(userId, { category, subject, body, listingId = null, withdrawalId = null, source = 'web' }) {
   if (!CATEGORIES.includes(category)) throw new AppError('Invalid category');
@@ -17,7 +18,7 @@ async function createTicket(userId, { category, subject, body, listingId = null,
     if (!(await db.query('SELECT 1 FROM withdrawals WHERE id=$1 AND user_id=$2', [withdrawalId, userId])).rowCount) throw new AppError('Withdrawal not found', 404);
   }
   const t = await db.tx(async (c) => {
-    const code = 'TKT' + (await c.query("SELECT nextval('ticket_seq') n")).rows[0].n;
+    const code = ids.ticketId();
     const row = (await c.query(
       `INSERT INTO support_tickets(ticket_code,user_id,category,subject,listing_id,withdrawal_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
       [code, userId, category, subject.slice(0, 200), listingId, withdrawalId])).rows[0];
@@ -91,4 +92,41 @@ async function context(userId) {
   return { rejected, payments, withdrawals };
 }
 
-module.exports = { CATEGORIES, createTicket, listTickets, getTicket, userReply, adminReply, setTicketStatus, assign, context };
+// ---------- live chat: one persistent thread per user, works even when no admin is online ----------
+const ADMIN_ONLINE_WINDOW = "interval '3 minutes'";
+async function adminsOnline() {
+  return (await db.query(`SELECT count(*) n FROM admin_users WHERE active AND last_seen_at > now() - ${ADMIN_ONLINE_WINDOW}`)).rows[0].n > 0;
+}
+async function chatThread(userId, c = db) {
+  const t = (await c.query(`SELECT * FROM support_tickets WHERE user_id=$1 AND category='chat' AND status<>'closed' ORDER BY created_at DESC LIMIT 1`, [userId])).rows[0];
+  if (t) return t;
+  return (await c.query(`INSERT INTO support_tickets(ticket_code,user_id,category,subject) VALUES ($1,$2,'chat','Live chat') RETURNING *`, [ids.ticketId(), userId])).rows[0];
+}
+async function chatMessages(userId) {
+  const t = await chatThread(userId);
+  const messages = (await db.query('SELECT id,sender,body,source,created_at FROM support_messages WHERE ticket_id=$1 AND NOT internal ORDER BY created_at DESC LIMIT 100', [t.id])).rows.reverse();
+  await db.query(`UPDATE support_messages SET read_by_user=true WHERE ticket_id=$1 AND sender='admin' AND NOT internal`, [t.id]);
+  return { ticket_code: t.ticket_code, admin_online: await adminsOnline(), messages };
+}
+/** Saves the message. If nobody is online the user is told so (at most once per 30 minutes) and gets the reply as a notification later. */
+async function chatSend(userId, body, source = 'web') {
+  body = String(body || '').trim().slice(0, 4000);
+  if (!body) throw new AppError('Message is empty');
+  const t = await chatThread(userId);
+  await db.query(`INSERT INTO support_messages(ticket_id,sender,body,source,read_by_user) VALUES ($1,'user',$2,$3,true)`, [t.id, body, source]);
+  await db.query(`UPDATE support_tickets SET status=CASE WHEN status IN ('waiting_user','resolved') THEN 'open' ELSE status END, updated_at=now() WHERE id=$1`, [t.id]);
+  realtime.toAdmins('ticket:message', { id: t.id });
+  const online = await adminsOnline();
+  let autoReply = null;
+  if (!online) {
+    const recent = (await db.query(`SELECT 1 FROM support_messages WHERE ticket_id=$1 AND source='auto' AND created_at > now() - interval '30 minutes'`, [t.id])).rowCount;
+    if (!recent) {
+      autoReply = 'Our support team is offline right now. Your message is saved and an admin will reply here as soon as they are back. You will get a notification when they do.';
+      await db.query(`INSERT INTO support_messages(ticket_id,sender,body,source,read_by_user) VALUES ($1,'admin',$2,'auto',true)`, [t.id, autoReply]);
+    }
+  }
+  realtime.toUser(userId, 'ticket:update', { id: t.id });
+  return { ticket_code: t.ticket_code, admin_online: online, auto_reply: autoReply };
+}
+
+module.exports = { chatThread, chatMessages, chatSend, adminsOnline, CATEGORIES, createTicket, listTickets, getTicket, userReply, adminReply, setTicketStatus, assign, context };

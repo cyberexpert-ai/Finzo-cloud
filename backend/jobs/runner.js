@@ -7,6 +7,7 @@ const { sendEmail } = require('../services/email');
 const handlers = {
   deliver_notification: (p) => deliver(p.id),
   send_email: (p) => sendEmail(p),
+  channel_post: (p) => (p.kind === 'withdrawal' ? require('../services/notifier').announceWithdrawal(p.id) : require('../services/notifier').announceSignup(p.id)),
 };
 
 async function tick() {

@@ -23,15 +23,20 @@ function buildApp() {
   });
 
   app.use('/api', apiLimiter, loadSession, csrf, dedupe, async (req, res, next) => {
-    if (req.path.startsWith('/admin') || req.path.startsWith('/telegram')) return next();
+    if (req.path.startsWith('/admin') || req.path.startsWith('/telegram') || req.path.startsWith('/public')) return next();
     if (await db.getSetting('maintenance_mode', false) === true) return res.status(503).json({ error: 'Maintenance in progress' });
     next();
   });
+  app.use('/api/public', require('./routes/public'));
+  app.use('/api/auth', require('./routes/auth2'));
   app.use('/api/auth', require('./routes/auth'));
+  app.use('/api/admin', require('./routes/admin2')); // before admin.js: overrides banners, paid-with-proof
   app.use('/api/admin', require('./routes/admin'));
   app.use('/api/telegram', require('./routes/telegram'));
+  app.use('/api', require('./routes/user2')); // before user.js: overrides sell, withdrawals
   app.use('/api', require('./routes/user'));
 
+  app.use(require('./routes/pages')); // landing (/), app shell (/app), legal pages (/legal/*)
   app.use('/media', express.static(require('./services/media').mediaDir(), { index: false, dotfiles: 'deny', setHeaders: (res) => res.set('X-Content-Type-Options', 'nosniff') }));
   app.use(express.static(path.join(__dirname, '..', 'frontend', 'public')));
   app.use('/admin', express.static(path.join(__dirname, '..', 'frontend', 'admin')));
@@ -59,12 +64,13 @@ async function main() {
     if (socket.data.admin_id) socket.join('admins');
   });
 
+  await require('./services/legalPages').ensureLegalPages().catch((e) => console.error('legal pages seed failed:', e.message));
   const stopJobs = process.env.RUN_JOBS_IN_WEB === 'false' ? () => {} : jobs.start();
   const bots = [];
   if (config.runBotsInWeb) {
-    const seller = require('../bot/seller').start(app);
-    const support = require('../bot/support').start(app);
-    bots.push(seller, support);
+    for (const name of ['seller', 'support']) {
+      try { bots.push(require(`../bot/${name}`).start(app)); } catch (e) { console.error(`[${name}] failed to start:`, e.message); }
+    }
   }
   server.listen(config.port, () => console.log(`FINZO CLOUD listening on ${config.port}`));
 

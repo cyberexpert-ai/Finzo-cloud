@@ -1,10 +1,12 @@
 {
   "name": "finzo-cloud",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "FINZO CLOUD marketplace: website, Telegram Mini App, seller bot, support bot, admin dashboard",
   "main": "backend/server.js",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node backend/server.js",
     "dev": "node --watch backend/server.js",
@@ -20,6 +22,7 @@
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
+    "firebase-admin": "^12.7.0",
     "helmet": "^8.0.0",
     "multer": "^1.4.5-lts.1",
     "nodemailer": "^6.9.16",

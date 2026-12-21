@@ -42,14 +42,36 @@ async function addHistory(client, listingId, from, to, note, actor) {
   await client.query('INSERT INTO listing_status_history(listing_id,from_status,to_status,note,actor) VALUES ($1,$2,$3,$4,$5)', [listingId, from, to, note || null, actor || 'system']);
 }
 
-async function createListing(userId, { categoryCode, email, firstName, surname, serviceName, description, serviceDate, screenshot, source = 'web', fingerprintOverride, batchId = null, priceInfo = null }) {
+async function activeFields(q = db.pool) { return Object.fromEntries((await q.query('SELECT * FROM listing_fields WHERE enabled ORDER BY sort_order')).rows.map((f) => [f.field_key, f])); }
+
+/** Validates admin-defined custom fields and returns the cleaned {key: value} object stored in listings.extra. */
+function checkExtra(defs, extra) {
+  const out = {};
+  for (const f of Object.values(defs)) {
+    if (f.system) continue;
+    let v = extra && extra[f.field_key] != null ? String(extra[f.field_key]).trim() : '';
+    if (!v) { if (f.required) throw new AppError(`${f.label} is required`); continue; }
+    if (v.length > 1000) throw new AppError(`${f.label} is too long`);
+    if (f.field_type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) throw new AppError(`${f.label} must be a valid email`);
+    if (f.field_type === 'number' && !Number.isFinite(Number(v))) throw new AppError(`${f.label} must be a number`);
+    if (f.field_type === 'date' && Number.isNaN(Date.parse(v))) throw new AppError(`${f.label} must be a date`);
+    if (f.field_type === 'select' && !(f.options || []).includes(v)) throw new AppError(`${f.label}: choose one of the listed options`);
+    out[f.field_key] = v;
+  }
+  return out;
+}
+
+async function createListing(userId, { extra = null, categoryCode, email, firstName, surname, serviceName, description, serviceDate, screenshot, source = 'web', fingerprintOverride, batchId = null, priceInfo = null }) {
   if (await db.getSetting('submissions_open', true) === false) throw new AppError('Submissions are currently closed');
   const rules = await activeRules();
   const p = priceInfo || computePrice(rules, categoryCode, serviceDate || null);
   if (!p.eligible) throw new AppError(p.reason || 'Not eligible');
-  const idErrors = validateIdentity({ email, first_name: firstName, surname });
+  const defs = await activeFields();
+  const need = (k) => Boolean(defs[k]) && (defs[k].required || Boolean(k === 'first_name' ? firstName : surname));
+  const idErrors = validateIdentity({ email, first_name: need('first_name') ? firstName : 'Aa', surname: need('surname') ? surname : 'Aa' });
   if (idErrors.length) throw new AppError(`Invalid details: ${idErrors.join(', ')}`);
-  email = String(email).trim().toLowerCase(); firstName = String(firstName).trim(); surname = String(surname).trim();
+  email = String(email).trim().toLowerCase(); firstName = String(firstName || '').trim() || null; surname = String(surname || '').trim() || null;
+  const cleanExtra = batchId ? {} : checkExtra(defs, extra);
   const rule = rules.find((r) => r.category_code === categoryCode);
   const name = serviceName || rule.category_name;
   const fp = fingerprintOverride || fingerprint({ category_code: categoryCode, email });
@@ -57,7 +79,7 @@ async function createListing(userId, { categoryCode, email, firstName, surname, 
   if (screenshot) {
     validateScreenshot(screenshot.buffer, screenshot.mime, Number(await db.getSetting('max_screenshot_mb', 5)));
     attachment = { path: saveScreenshot(screenshot.buffer, screenshot.mime), mime: screenshot.mime, size: screenshot.buffer.length };
-  } else if (!batchId) throw new AppError('One screenshot is required');
+  } else if (!batchId && (!defs.screenshot || defs.screenshot.required)) throw new AppError('One screenshot is required');
 
   const dup = (await db.query(`SELECT 1 FROM listings WHERE fingerprint=$1 AND status<>'rejected'`, [fp])).rowCount;
   if (dup) throw new AppError('A listing for this email and category already exists', 409);
@@ -65,9 +87,9 @@ async function createListing(userId, { categoryCode, email, firstName, surname, 
   return db.tx(async (c) => {
     const code = 'LST' + (await c.query("SELECT nextval('listing_seq') n")).rows[0].n;
     const l = (await c.query(
-      `INSERT INTO listings(listing_code,user_id,category_code,service_name,description,contact_email,first_name,surname,service_created_at,price,pricing_snapshot,fingerprint,source,bulk_batch_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
-      [code, userId, categoryCode, name, description || null, email, firstName, surname, serviceDate || null, p.price, JSON.stringify(p.snapshot), fp, source, batchId])).rows[0];
+      `INSERT INTO listings(listing_code,user_id,category_code,service_name,description,contact_email,first_name,surname,service_created_at,price,pricing_snapshot,fingerprint,source,bulk_batch_id,extra)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+      [code, userId, categoryCode, name, description || null, email, firstName, surname, serviceDate || null, p.price, JSON.stringify(p.snapshot), fp, source, batchId, JSON.stringify(cleanExtra)])).rows[0];
     if (attachment) await c.query('INSERT INTO listing_attachments(listing_id,file_path,mime_type,size_bytes) VALUES ($1,$2,$3,$4)', [l.id, attachment.path, attachment.mime, attachment.size]);
     await addHistory(c, l.id, null, 'pending', `Submitted via ${source}`, 'user');
     await notify(userId, 'listing_submitted', 'Listing submitted', `${code} (${name}) is pending review. Quoted price: ${p.price}.`, { dedupeKey: `lst-new:${l.id}`, q: c });
@@ -139,4 +161,4 @@ async function getForUser(userId, id) {
   return l;
 }
 
-module.exports = { quote, createListing, bulkCreate, setStatus, listForUser, getForUser, validateScreenshot, activeRules };
+module.exports = { quote, createListing, bulkCreate, setStatus, listForUser, getForUser, validateScreenshot, activeRules, activeFields, checkExtra };

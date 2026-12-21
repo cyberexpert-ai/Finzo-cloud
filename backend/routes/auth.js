@@ -25,7 +25,7 @@ router.post('/register', authLimiter, wrap(async (req, res) => {
   res.status(201).json({ user: u, csrf });
 }));
 
-router.get('/verify', wrap(async (req, res) => { await auth.verifyEmail(req.query.token); res.redirect('/#/dashboard?verified=1'); }));
+router.get('/verify', wrap(async (req, res) => { await auth.verifyEmail(req.query.token); res.redirect('/app#/dashboard?verified=1'); }));
 
 router.post('/login', authLimiter, wrap(async (req, res) => {
   const u = await auth.login(req.body.email, req.body.password, req.ip);

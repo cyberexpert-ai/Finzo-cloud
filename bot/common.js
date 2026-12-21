@@ -38,23 +38,29 @@ async function checkMembership(ctx) {
   return missing.length ? { ok: false, missing, errors } : { ok: true };
 }
 
-// Starts a Telegraf bot in webhook OR polling mode — never both.
-async function launch(bot, name, app, token) {
-  if (!token) { console.warn(`[${name}] token not set; bot disabled`); return null; }
+// Starts a Telegraf bot in webhook OR polling mode — never both. Logs enough to diagnose "the bot does not answer".
+async function launch(bot, name, app, token, commands = []) {
+  if (!token) { console.warn(`[${name}] token not set (check the Render environment variable); bot disabled`); return null; }
+  const util = require('./util');
+  util.wrapBranding(bot);
+  try { const me = await bot.telegram.getMe(); console.log(`[${name}] token OK, bot is @${me.username}`); } catch (e) { console.error(`[${name}] getMe FAILED - the bot token is wrong or revoked: ${e.message}`); return null; }
   if (config.bots.mode === 'webhook') {
+    if (!/^https:\/\//.test(config.websiteUrl)) console.error(`[${name}] WEBSITE_URL must be your public https:// address for webhook mode (now: ${config.websiteUrl})`);
     const hookPath = `/telegram/${name}/${crypto.createHash('sha256').update(token).digest('hex').slice(0, 24)}`;
     app.post(hookPath, (req, res, next) => {
-      if (config.bots.webhookSecret && req.get('x-telegram-bot-api-secret-token') !== config.bots.webhookSecret) return res.sendStatus(403);
+      if (config.bots.webhookSecret && req.get('x-telegram-bot-api-secret-token') !== config.bots.webhookSecret) { console.warn(`[${name}] webhook call rejected: secret header mismatch`); return res.sendStatus(403); }
       next();
     }, bot.webhookCallback(hookPath));
     await bot.telegram.deleteWebhook().catch(() => {});
     await bot.telegram.setWebhook(`${config.websiteUrl}${hookPath}`, { secret_token: config.bots.webhookSecret || undefined });
-    console.log(`[${name}] webhook mode`);
+    const info = await bot.telegram.getWebhookInfo().catch(() => ({}));
+    console.log(`[${name}] webhook mode -> ${config.websiteUrl}/telegram/${name}/*** pending=${info.pending_update_count} lastError=${info.last_error_message || 'none'}`);
   } else {
     await bot.telegram.deleteWebhook({ drop_pending_updates: false });
     bot.launch().catch((e) => console.error(`[${name}] polling error`, e.message));
     console.log(`[${name}] polling mode`);
   }
+  if (commands.length) util.keepCommandsFresh(bot, commands);
   return { stop: (sig) => bot.stop(sig) };
 }
 

@@ -4,6 +4,7 @@ const db = { query: (...args) => require('../db').query(...args) };
 const { sha256 } = require('../services/crypto');
 
 const ROLE_PERMS_CACHE = new Map();
+const lastSeenWrite = new Map(); // adminId -> ms; throttles presence updates to once a minute
 
 async function loadSession(req, _res, next) {
   try {
@@ -20,6 +21,7 @@ async function loadSession(req, _res, next) {
               ROLE_PERMS_CACHE.set(a.role, (await db.query(`SELECT permission FROM admin_permissions p JOIN admin_roles r ON r.id=p.role_id WHERE r.name=$1`, [a.role])).rows.map((x) => x.permission));
             }
             req.admin = { ...a, permissions: ROLE_PERMS_CACHE.get(a.role) };
+            if (Date.now() - (lastSeenWrite.get(a.id) || 0) > 60000) { lastSeenWrite.set(a.id, Date.now()); db.query('UPDATE admin_users SET last_seen_at=now() WHERE id=$1', [a.id]).catch(() => {}); }
           }
         }
       }
