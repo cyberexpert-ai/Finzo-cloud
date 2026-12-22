@@ -34,9 +34,10 @@ api = async function (path, opts = {}) { // eslint-disable-line no-global-assign
 
 // ---------- menu additions + feature switches ----------
 MENU[1][1].push(['giftcards', 'Gift Cards', 'wallet']);
+MENU[2][1] = [['referrals', 'Referrals', 'users'], ['leaderboard', 'Leaderboard', 'users'], ['giveaways', 'Giveaways', 'users'], ['prizes', 'My Prizes', 'users'], ['announcements', 'Announcements', 'bell']];
 MENU[3][1].unshift(['chat', 'Live Chat', 'help']);
 MENU[4][1].splice(MENU[4][1].length - 1, 0, ['legal', 'Legal & Policies', 'help']);
-const MENU_FEATURE = { sell: 'sell', bulk: 'bulk', listings: 'mylistings', payout: 'payout', withdrawals: 'withdrawals', giftcards: 'giftcards', referrals: 'referrals', leaderboard: 'referrals', tickets: 'support', 'ticket-new': 'support', chat: 'livechat', tutorials: 'tutorials' };
+const MENU_FEATURE = { sell: 'sell', bulk: 'bulk', listings: 'mylistings', payout: 'payout', withdrawals: 'withdrawals', giftcards: 'giftcards', referrals: 'referrals', leaderboard: 'leaderboard', giveaways: 'giveaways', prizes: 'giveaways', tickets: 'support', 'ticket-new': 'support', chat: 'livechat', tutorials: 'tutorials' };
 let menuFiltered = false;
 function filterMenu() {
   if (menuFiltered) return; menuFiltered = true;
@@ -138,8 +139,9 @@ function bindDashboard() {
 let XS = null;
 P.sell = async () => {
   const [cats, ex, sv, fields] = await Promise.all([api('/categories'), api('/examples'), api('/surname-video'), fetch('/api/public/listing-fields').then((r) => r.json())]);
-  const steps = [{ t: 'category' }, ...fields.map((f) => ({ t: 'field', f })), { t: 'price' }, { t: 'preview' }];
-  XS = { cats, ex, sv, fields, steps, i: 0, v: {}, extra: {}, shot: null, promptDismissed: false };
+  // No service/category step before the screenshot: the first open category is used and can be changed on the price step.
+  const steps = [...fields.map((f) => ({ t: 'field', f })), { t: 'price' }, { t: 'preview' }];
+  XS = { cats, ex, sv, fields, steps, i: 0, v: { category: cats[0] ? cats[0].category_code : '' }, extra: {}, shot: null, promptDismissed: false };
   return `<h1>Sell a service</h1><div class="card"><div id="prog"></div></div><div class="card" id="wiz"></div><div id="modal"></div>`;
 };
 P.sell.bind = () => {
@@ -159,7 +161,7 @@ P.sell.bind = () => {
 
   async function render() {
     const s = w.steps[w.i];
-    $('#prog').innerHTML = `<b>Step ${w.i + 1} of ${w.steps.length}: ${esc(s.t === 'category' ? 'Category' : s.t === 'field' ? s.f.label : s.t === 'price' ? 'Price' : 'Preview')}</b><progress value="${w.i + 1}" max="${w.steps.length}" style="width:100%"></progress>`;
+    $('#prog').innerHTML = `<b>Step ${w.i + 1} of ${w.steps.length}: ${esc(s.t === 'field' ? s.f.label : s.t === 'price' ? 'Price' : 'Preview')}</b><progress value="${w.i + 1}" max="${w.steps.length}" style="width:100%"></progress>`;
     const box = $('#wiz');
     if (s.t === 'category') {
       box.innerHTML = `<h2>Choose a category</h2><p>${esc(w.ex.instructions || '')}</p>${w.ex.examples.map((e) => `<div class="card"><b>Example: ${esc(e.title)}</b><p>${esc(e.body || '')}</p>${isImg(e.media_url) ? `<img style="max-width:100%;border-radius:10px" src="${esc(e.media_url)}" alt="Example">` : (e.media_url ? `<a target="_blank" rel="noopener" href="${esc(e.media_url)}">View example</a>` : '')}</div>`).join('')}<label>Category</label><select id="category">${w.cats.map((c) => `<option value="${esc(c.category_code)}" ${w.v.category === c.category_code ? 'selected' : ''}>${esc(c.category_name)}</option>`).join('')}</select>${nav()}`;
@@ -168,7 +170,7 @@ P.sell.bind = () => {
       const f = s.f; const key = f.field_key; const cur = key === 'service_date' ? w.v.service_date : (key === 'screenshot' ? '' : (f.system ? w.v[key] : w.extra[key])) || '';
       const help = f.help_text ? `<p>${esc(f.help_text)}</p>` : ''; const opt = f.required ? '' : '<p><small>Optional</small></p>';
       let input;
-      if (f.field_type === 'image') input = `<label>${esc(f.label)} (PNG/JPEG/WebP, max 5 MB)</label><input id="fld" type="file" accept="image/png,image/jpeg,image/webp">${w.shot ? `<p>Selected: ${esc(w.shot.name)}</p>` : ''}`;
+      if (f.field_type === 'image') input = `${(w.ex.examples || []).map((e) => `<div class="card"><b>Example: ${esc(e.title)}</b><p>${esc(e.body || '')}</p>${isImg(e.media_url) ? `<img style="max-width:100%;border-radius:10px" src="${esc(e.media_url)}" alt="Example">` : (e.media_url ? `<a target="_blank" rel="noopener" href="${esc(e.media_url)}">View example</a>` : '')}</div>`).join('')}<label>${esc(f.label)} (PNG/JPEG/WebP, max 5 MB)</label><input id="fld" type="file" accept="image/png,image/jpeg,image/webp">${w.shot ? `<p>Selected: ${esc(w.shot.name)}</p>` : ''}`;
       else if (f.field_type === 'textarea') input = `<label>${esc(f.label)}</label><textarea id="fld" rows="3" maxlength="1000" placeholder="${esc(f.placeholder || '')}">${esc(cur)}</textarea>`;
       else if (f.field_type === 'select') input = `<label>${esc(f.label)}</label><select id="fld"><option value="">Choose…</option>${(f.options || []).map((o) => `<option ${o === cur ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
       else input = field('fld', esc(f.label), f.field_type === 'number' ? 'number' : f.field_type === 'date' ? 'date' : f.field_type === 'email' ? 'email' : 'text', `value="${esc(cur)}" placeholder="${esc(f.placeholder || '')}" maxlength=200`);
@@ -196,7 +198,9 @@ P.sell.bind = () => {
       });
     } else if (s.t === 'price') {
       const m = await checkQuote(); if (m) { box.innerHTML = `<div class="err">${esc(m)}</div>${nav()}`; bindNav(() => {}); return; }
-      box.innerHTML = `<h2>Calculated price</h2><p style="font-size:1.6rem"><b>${money(w.quote.price)}</b></p><p>${w.quote.snapshot.promo_applied ? 'Promotional pricing applied. ' : ''}Calculated from the current pricing rules. GST (if any) applies when you withdraw.</p>${nav()}`;
+      const catSel = w.cats.length > 1 ? `<label>Category</label><select id="category">${w.cats.map((c) => `<option value="${esc(c.category_code)}" ${w.v.category === c.category_code ? 'selected' : ''}>${esc(c.category_name)}</option>`).join('')}</select>` : '';
+      box.innerHTML = `${catSel}<h2>Calculated price</h2><p style="font-size:1.6rem"><b>${money(w.quote.price)}</b></p><p>${w.quote.snapshot.promo_applied ? 'Promotional pricing applied. ' : ''}Calculated from the current pricing rules. GST (if any) applies when you withdraw.</p>${nav()}`;
+      const cs = $('#category'); if (cs) cs.onchange = () => { w.v.category = cs.value; render(); };
       bindNav(() => go(w.i + 1));
     } else {
       const rows = [['Category', w.v.category], ...w.fields.filter((f) => f.field_type !== 'image').map((f) => [f.label, (f.system ? w.v[f.field_key] : w.extra[f.field_key]) || '-']), ['Screenshot', w.shot ? w.shot.name : 'none']];
@@ -219,16 +223,25 @@ P.sell.bind = () => {
 P.payout = async () => {
   const [a, s, w] = await Promise.all([api('/payout-accounts'), api('/withdrawal-settings'), api('/wallet')]);
   const ok = a.filter((x) => (s.methods || []).includes(x.method));
-  return `<h1>Payout</h1><div class="card"><h2>Withdraw</h2><p>Available ${money(w.available)} · Min ${money(s.min)} · Max ${money(s.max)} · Fee ${money(s.fee)}${s.gst_percent ? ` · GST ${s.gst_percent}%` : ''} · Processing: ${esc(s.processing_time || '')}</p>
+  return `<h1>Payout</h1><div class="card"><h2>Withdraw</h2><p>Available ${money(w.available)} · Min ${money(s.min)} · Max ${money(s.max)} · Platform fee ${money(s.platform_fee_flat)}${s.platform_fee_percent ? ` + ${s.platform_fee_percent}%` : ''} · RBI fee ${money(s.rbi_fee_flat)}${s.rbi_fee_percent ? ` + ${s.rbi_fee_percent}%` : ''}${s.gst_percent ? ` · GST ${s.gst_percent}%` : ''} · Processing: ${esc(s.processing_time || '')}</p>
   <label>Payout account</label><select id="acct">${ok.map((x) => `<option value="${x.id}">${esc(x.masked)} (${esc(x.holder_name)})</option>`).join('')}</select>${field('amount', 'Amount', 'number', 'min=1 step=0.01')}<div id="brk" class="card" style="display:none"></div><div id="err" class="err"></div><button id="wd" ${ok.length ? '' : 'disabled'}>Request withdrawal</button>${ok.length ? '' : '<p>Add a payout account with an enabled method below.</p>'}</div>
-  <form id="af" class="card"><h2>Add payout account</h2><select id="method">${(s.methods || []).includes('upi') ? '<option value="upi">UPI</option>' : ''}${(s.methods || []).includes('bank') ? '<option value="bank">Bank transfer</option>' : ''}</select>${field('holderName', 'Account holder name')}<div id="upiF">${field('upi', 'UPI ID')}</div><div id="bankF" style="display:none">${field('bankName', 'Bank name')}${field('accountNumber', 'Account number')}${field('ifsc', 'IFSC')}</div><div id="err2" class="err"></div><button>Save account</button></form>
-  <div class="card"><h2>Saved</h2>${a.map((x) => `<div class="row">${esc(x.masked)} · ${esc(x.holder_name)} <button class="sec del" data-id="${x.id}">Remove</button></div>`).join('') || 'None'}</div>`;
+  <form id="af" class="card"><h2>Add payout account</h2><select id="method">${(s.methods || []).includes('upi') ? '<option value="upi">UPI</option>' : ''}${(s.methods || []).includes('bank') ? '<option value="bank">Bank transfer</option>' : ''}</select>${field('holderName', 'Account holder name')}<div id="upiF">${field('upi', 'UPI ID')}<div class="row"><button type="button" class="sec" id="upiv">Check UPI ID</button></div><div id="upires"></div></div><div id="bankF" style="display:none">${field('bankName', 'Bank name')}${field('accountNumber', 'Account number')}${field('ifsc', 'IFSC')}</div><div id="err2" class="err"></div><button>Save account</button></form>
+  <div class="card"><h2>Saved</h2>${a.map((x) => `<div class="row">${esc(x.masked)} · ${esc(x.holder_name)}${x.verified_name ? ` · verified name: ${esc(x.verified_name)}` : ''} <button class="sec del" data-id="${x.id}">Remove</button></div>`).join('') || 'None'}</div>`;
 };
 P.payout.bind = async () => {
   const idem = crypto.randomUUID(); const s = await api('/withdrawal-settings');
   const m = $('#method'); const sync = () => { $('#upiF').style.display = m.value === 'upi' ? '' : 'none'; $('#bankF').style.display = m.value === 'bank' ? '' : 'none'; }; m.onchange = sync; sync();
-  $('#amount').oninput = () => { const a = Number($('#amount').value); const box = $('#brk'); if (!(a > 0)) { box.style.display = 'none'; return; } const gst = Math.round(a * (s.gst_percent || 0)) / 100; const net = a - Number(s.fee || 0) - gst; box.style.display = ''; box.innerHTML = `<div class="kv"><span>Amount</span><span>${money(a)}</span></div><div class="kv"><span>Fee</span><span>- ${money(s.fee)}</span></div><div class="kv"><span>GST ${s.gst_percent || 0}%</span><span>- ${money(gst)}</span></div><div class="kv"><span>You receive</span><span>${money(net)}</span></div>`; };
-  $('#wd').onclick = async (e) => { e.target.disabled = true; try { await api('/withdrawals', { method: 'POST', idem, body: { bankAccountId: val('acct'), amount: val('amount') } }); location.hash = '#/withdrawals'; } catch (x) { e.target.disabled = false; showErr(x); } };
+  $('#amount').oninput = () => {
+    const a = Number($('#amount').value); const box = $('#brk'); if (!(a > 0)) { box.style.display = 'none'; return; }
+    const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100; const pc = (x, p) => r2(x * (p || 0) / 100);
+    const plat = r2(Number(s.platform_fee_flat || 0) + pc(a, s.platform_fee_percent)); const rbi = r2(Number(s.rbi_fee_flat || 0) + pc(a, s.rbi_fee_percent)); const gst = pc(a, s.gst_percent); const net = r2(a - plat - rbi - gst);
+    box.style.display = ''; box.innerHTML = `<div class="kv"><span>Amount</span><span>${money(a)}</span></div><div class="kv"><span>Platform fee</span><span>- ${money(plat)}</span></div><div class="kv"><span>RBI fee</span><span>- ${money(rbi)}</span></div><div class="kv"><span>GST ${s.gst_percent || 0}%</span><span>- ${money(gst)}</span></div><div class="kv"><b>You receive</b><b>${money(net)}</b></div>`;
+  };
+  $('#upiv').onclick = async () => {
+    const box = $('#upires'); box.textContent = 'Checking...';
+    try { const r = await api('/payout/verify-upi', { method: 'POST', body: { upi: val('upi') } }); box.innerHTML = r.valid ? (r.name ? `<p class="ok">Valid UPI ID. Account name: <b>${esc(r.name)}</b></p>` : `<p>${esc(r.reason || 'Format is valid.')}</p>`) : `<p class="err">${esc(r.reason || 'Invalid UPI ID')}</p>`; } catch (x) { box.innerHTML = `<p class="err">${esc(x.message)}</p>`; }
+  };
+  $('#wd').onclick = async (e) => { e.target.disabled = true; try { await api('/withdrawals', { method: 'POST', idem, body: { bankAccountId: val('acct'), amount: val('amount') } }); if (window.flash) window.flash('success', 'Withdrawal requested'); location.hash = '#/withdrawals'; } catch (x) { e.target.disabled = false; showErr(x); } };
   $('#af').onsubmit = async (e) => { e.preventDefault(); try { await api('/payout-accounts', { method: 'POST', body: { method: val('method'), holderName: val('holderName'), upi: val('upi'), bankName: val('bankName'), accountNumber: val('accountNumber'), ifsc: val('ifsc') } }); route(); } catch (x) { $('#err2').textContent = x.message; } };
   document.querySelectorAll('.del').forEach((b) => { b.onclick = async () => { try { await api('/payout-accounts/' + b.dataset.id, { method: 'DELETE' }); route(); } catch (x) { alert(x.message); } }; });
 };
@@ -251,7 +264,7 @@ P.giftcards = async () => {
 P.giftcards.bind = () => {
   const sum = async (id) => {
     const q = Number(document.querySelector(`.gq[data-id="${id}"]`).value); const box = document.querySelector(`.gsum[data-id="${id}"]`);
-    try { const r = await api(`/gift-cards/quote?card=${id}&quantity=${q}`); box.innerHTML = `<div class="kv"><span>Subtotal</span><span>${money(r.subtotal)}</span></div><div class="kv"><span>GST ${r.gst_percent}%</span><span>${money(r.gst_amount)}</span></div><div class="kv"><span>Total</span><span>${money(r.total)}</span></div>`; } catch (e) { box.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    try { const r = await api(`/gift-cards/quote?card=${id}&quantity=${q}`); box.innerHTML = `<div class="kv"><span>Subtotal</span><span>${money(r.subtotal)}</span></div>${r.provider_fee ? `<div class="kv"><span>Provider fee ${r.provider_fee_percent}%</span><span>${money(r.provider_fee)}</span></div>` : ''}<div class="kv"><span>GST ${r.gst_percent}%</span><span>${money(r.gst_amount)}</span></div><div class="kv"><span>Total</span><span>${money(r.total)}</span></div>`; } catch (e) { box.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   };
   document.querySelectorAll('.gq').forEach((i) => { i.oninput = () => sum(i.dataset.id); sum(i.dataset.id); });
   document.querySelectorAll('.gbuy').forEach((b) => { b.onclick = async () => {

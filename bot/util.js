@@ -39,7 +39,7 @@ const guard = (key, fn) => async (ctx, next) => {
   return fn(ctx, next);
 };
 
-const COMMAND_FEATURES = { sell: 'sell', listings: 'mylistings', balance: 'balance', withdraw: 'payout', giftcards: 'giftcards', referrals: 'referrals', notifications: 'notifications', support: 'support', profile: 'profile' };
+const COMMAND_FEATURES = { sell: 'sell', listings: 'mylistings', balance: 'balance', withdraw: 'payout', giftcards: 'giftcards', referrals: 'referrals', giveaways: 'giveaways', leaderboard: 'leaderboard', notifications: 'notifications', support: 'support', profile: 'profile' };
 async function publishCommands(bot, all) {
   const f = await features.getFeatures();
   const list = all.filter((c) => !COMMAND_FEATURES[c.command] || f[COMMAND_FEATURES[c.command]] !== false);

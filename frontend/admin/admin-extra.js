@@ -25,6 +25,8 @@
     <label>Company name used in channel announcements (leave blank to use the site name; "Team" is added automatically)</label><input id="cn" value="${esc(s.company_name)}" maxlength="40">
     <h2>GST</h2><label>GST percent</label><input id="gp" type="number" step="0.01" min="0" max="100" value="${s.gst_percent}">
     ${chk('gw', s.gst_on_withdrawal)}Deduct GST from withdrawals</span></label>${chk('gg', s.gst_on_giftcard)}Add GST to gift card purchases</span></label>
+    <h2>Withdrawal fees (deducted from each withdrawal)</h2>${inp('fpf', 'Platform fee, flat amount', s.fees.platform_fee_flat, 'type="number" step="0.01" min="0"')}${inp('fpp', 'Platform fee, percent', s.fees.platform_fee_percent, 'type="number" step="0.01" min="0" max="100"')}${inp('frf', 'RBI / payment network fee, flat amount (bank and UPI)', s.fees.rbi_fee_flat, 'type="number" step="0.01" min="0"')}${inp('frp', 'RBI / payment network fee, percent (bank and UPI)', s.fees.rbi_fee_percent, 'type="number" step="0.01" min="0" max="100"')}
+    <h2>Gift card fee (added to each gift card purchase)</h2>${inp('fgp', 'Provider fee, percent', s.fees.giftcard_provider_fee_percent, 'type="number" step="0.01" min="0" max="100"')}
     <h2>Withdrawal methods</h2>${['bank', 'upi'].map((m) => `${chk('pm-' + m, s.supported_payment_methods.includes(m))}${m.toUpperCase()}</span></label>`).join('')}
     <h2>Channels (via the notifier bot)</h2><label>Withdrawal announcement channel (chat id like -1001234567890 or @name)</label><input id="wc" value="${esc(s.withdrawal_channel_id)}">
     <label>New-signup private admin channel</label><input id="sc" value="${esc(s.signup_channel_id)}">${chk('ap', s.channel_attach_proof)}Allow screenshot when marking paid (screenshot is never posted to the channel)</span></label>
@@ -39,7 +41,7 @@
       e.preventDefault();
       const features = {}; qa('[id^="ft-"]').forEach((i) => { features[i.id.slice(3)] = i.checked; });
       try {
-        await api('/app-settings', { method: 'PUT', body: { site_name: q('#sn').value, company_name: q('#cn').value, gst_percent: q('#gp').value, gst_on_withdrawal: q('#gw').checked, gst_on_giftcard: q('#gg').checked, channel_attach_proof: q('#ap').checked, supported_payment_methods: ['bank', 'upi'].filter((m) => q('#pm-' + m).checked), withdrawal_channel_id: q('#wc').value, signup_channel_id: q('#sc').value, features } });
+        await api('/app-settings', { method: 'PUT', body: { site_name: q('#sn').value, company_name: q('#cn').value, gst_percent: q('#gp').value, platform_fee_flat: q('#fpf').value, platform_fee_percent: q('#fpp').value, rbi_fee_flat: q('#frf').value, rbi_fee_percent: q('#frp').value, giftcard_provider_fee_percent: q('#fgp').value, gst_on_withdrawal: q('#gw').checked, gst_on_giftcard: q('#gg').checked, channel_attach_proof: q('#ap').checked, supported_payment_methods: ['bank', 'upi'].filter((m) => q('#pm-' + m).checked), withdrawal_channel_id: q('#wc').value, signup_channel_id: q('#sc').value, features } });
         alert('Saved. The new name appears everywhere within a minute.'); route();
       } catch (x) { q('#err').textContent = x.message; }
     };
@@ -164,6 +166,156 @@
       }
       const body = {}; if (a === 'reject') { body.reason = prompt('Rejection reason'); if (!body.reason) return; }
       try { await api(`/withdrawals/${id}/${a}`, { method: 'POST', body }); route(); } catch (e) { fail(e); }
+    });
+  };
+
+  // ================= release 1.2 =================
+  const dtl = (d) => (d ? new Date(d).toLocaleString() : '');
+  const inp = (id, label, v = '', extra = '') => `<label>${label}</label><input id="${id}" value="${esc(v)}" ${extra}>`;
+  add('USERS', []); add('GROWTH', [['giveaways', 'Giveaways'], ['gwinners', 'Giveaway Winners'], ['cms-blog', 'Blog Posts'], ['cms-seo', 'SEO Pages']]);
+  add('SYSTEM', [['providers', 'API Providers']]);
+
+  // ---- users: search, filters, edit, create, CSV import, bulk actions ----
+  V.users = async (arg) => {
+    const r = await api('/users-list' + (arg ? '?status=' + encodeURIComponent(arg) : ''));
+    window.__users = r;
+    return `<h1>Users</h1><div class="card row"><input id="uq" placeholder="Search name or email" style="max-width:240px"><select id="uv"><option value="">Any verification</option><option value="yes">Verified</option><option value="no">Unverified</option></select><button id="usearch">Search</button><a class="btn sec" href="/api/admin/export-full/users">Export CSV</a></div>
+    <div class="card row"><b>Bulk action on selected:</b><select id="ba"><option value="verify">Mark verified</option><option value="unverify">Mark unverified</option><option value="suspend">Suspend</option><option value="activate">Activate</option></select><button id="bgo" class="sec">Apply</button></div>
+    <div id="ures">${userRows(r)}</div>
+    <form id="nu" class="card"><h2>Create a user</h2><p>The user has no password. They sign in by registering or using Google with the same email, and the accounts are linked.</p>${inp('nn', 'Full name')}${inp('ne', 'Email')}${chk('nv', false)}Mark email as verified</span></label><div id="nerr" class="err"></div><button>Create user</button></form>
+    <form id="ci" class="card"><h2>Import users from CSV</h2><p>Columns: full_name,email,verified (yes/no),status (active/suspended). Up to 2000 rows.</p><input type="file" id="cf" accept=".csv,text/csv,text/plain"><div id="cres"></div><button>Import</button></form>`;
+  };
+  const userRows = (r) => table(['', 'Name', 'Email', 'Verified', 'Status', 'Listings', 'Joined', ''], r.map((u) => `<tr><td><input type="checkbox" class="us" value="${u.id}" style="width:auto"></td><td>${esc(u.full_name)}</td><td>${esc(u.email)}<br><small>${esc(u.auth_provider || '')}</small></td><td>${u.email_verified ? 'Yes' : 'No'}</td><td>${badge(u.status)}</td><td>${u.listings}</td><td>${new Date(u.created_at).toLocaleDateString()}</td><td class="row"><button class="sec ue" data-id="${u.id}">Edit</button><button class="sec uw" data-id="${u.id}">Wallet and activity</button></td></tr>`));
+  V.users.bind = () => {
+    const wire = () => {
+      qa('.ue').forEach((b) => b.onclick = async () => {
+        const p = await api(`/users/${b.dataset.id}/profile`); const m = document.createElement('div'); m.style.cssText = 'position:fixed;inset:0;background:#000a;z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto';
+        m.innerHTML = `<form class="card" style="max-width:440px;width:100%"><h2>Edit user</h2>${p.has_avatar ? `<img src="/api/admin/users/${p.id}/avatar" width="72" height="72" style="border-radius:50%;object-fit:cover" alt="">` : ''}${inp('ef', 'Full name', p.full_name)}${inp('ee', 'Email', p.email)}${inp('ep', 'Phone', p.phone || '')}${chk('ev', p.email_verified)}Email verified</span></label><label>Admin note (private)</label><textarea id="en" rows="3">${esc(p.admin_note || '')}</textarea>
+          <div class="err" id="eerr"></div><div class="row"><button>Save</button><button type="button" class="sec" id="ex">Cancel</button></div></form>`;
+        document.body.appendChild(m); m.querySelector('#ex').onclick = () => m.remove();
+        m.querySelector('form').onsubmit = async (e) => { e.preventDefault(); try { await api(`/users/${p.id}`, { method: 'PUT', body: { full_name: m.querySelector('#ef').value, email: m.querySelector('#ee').value, phone: m.querySelector('#ep').value, admin_note: m.querySelector('#en').value, email_verified: m.querySelector('#ev').checked } }); m.remove(); route(); } catch (x) { m.querySelector('#eerr').textContent = x.message; } };
+      });
+      qa('.uw').forEach((b) => b.onclick = async () => {
+        const id = b.dataset.id; const d = await api('/users/' + id); const act = prompt(`${d.user.full_name} <${d.user.email}>\nAvailable ${d.wallet.available} | Hold ${d.wallet.hold} | Lifetime ${d.wallet.lifetime}\nListings: ${d.listings.length}\n\nType: credit, debit, suspend, activate, ban or timeline`);
+        try {
+          if (act === 'credit' || act === 'debit') { const amount = prompt('Amount'); const reason = amount && prompt('Reason (required)'); if (amount && reason) { await api(`/users/${id}/balance`, { method: 'POST', body: { amount, reason, direction: act } }); alert('Done'); route(); } }
+          else if (['suspend', 'activate', 'ban'].includes(act)) { const reason = prompt('Reason'); await api(`/users/${id}/status`, { method: 'POST', body: { status: act === 'suspend' ? 'suspended' : act === 'ban' ? 'banned' : 'active', reason } }); route(); }
+          else if (act === 'timeline') { const t = await api(`/users/${id}/timeline`); alert(t.map((x) => `${dtl(x.created_at)} [${x.kind}] ${x.detail}`).join('\n') || 'No activity'); }
+        } catch (x) { fail(x); }
+      });
+    };
+    wire();
+    q('#usearch').onclick = async () => { const p = new URLSearchParams(); if (q('#uq').value) p.set('q', q('#uq').value); if (q('#uv').value) p.set('verified', q('#uv').value); q('#ures').innerHTML = userRows(await api('/users-list?' + p)); wire(); };
+    q('#bgo').onclick = async () => { const ids = qa('.us:checked').map((c) => c.value); if (!ids.length) return alert('Select users first'); try { const r = await api('/users/bulk-action', { method: 'POST', body: { ids, action: q('#ba').value } }); alert(`${r.updated} user(s) updated`); route(); } catch (x) { fail(x); } };
+    q('#nu').onsubmit = async (e) => { e.preventDefault(); try { await api('/users', { method: 'POST', body: { full_name: q('#nn').value, email: q('#ne').value, email_verified: q('#nv').checked } }); route(); } catch (x) { q('#nerr').textContent = x.message; } };
+    q('#ci').onsubmit = async (e) => { e.preventDefault(); const f = q('#cf').files[0]; if (!f) return alert('Choose a CSV file'); try { const r = await api('/users/bulk', { method: 'POST', body: { csv: await f.text() } }); q('#cres').innerHTML = `<p>Created ${r.created}, skipped ${r.skipped}, errors ${r.errors.length}</p>${r.errors.slice(0, 20).map((x) => `<p class="err">Row ${x.row}: ${esc(x.error)}</p>`).join('')}`; } catch (x) { fail(x); } };
+  };
+
+  // ---- analytics ----
+  const spark = (rows, color) => { const w = 300; const h = 70; const max = Math.max(1, ...rows.map((r) => r.v)); const bw = w / rows.length; return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="70" preserveAspectRatio="none" role="img">${rows.map((r, i) => `<rect x="${i * bw + 0.5}" y="${h - (r.v / max) * (h - 4)}" width="${Math.max(1, bw - 1.5)}" height="${(r.v / max) * (h - 4)}" fill="${color}" rx="1"><title>${r.day}: ${r.v}</title></rect>`).join('')}</svg>`; };
+  V.analytics = async (arg) => {
+    const days = Number(arg) || 30; const a = await api('/analytics-full?days=' + days); const t = a.totals;
+    const sum = (rows) => rows.reduce((s, r) => s + r.v, 0);
+    const stat = (l, v) => `<div class="card"><small>${l}</small><h2>${v}</h2></div>`;
+    const chart = (l, rows, c, m) => `<div class="card"><b>${l}</b> <small>${m ? money(sum(rows)) : sum(rows)} in ${days} days</small>${spark(rows, c)}</div>`;
+    return `<h1>Analytics</h1><div class="row">${[7, 30, 90, 365].map((d) => `<a class="btn ${d === days ? '' : 'sec'}" href="#/analytics-${d}">${d} days</a>`).join('')}</div>
+    <div class="grid">${stat('Users', t.users)}${stat('Verified', t.verified)}${stat('Telegram linked', t.telegram_linked)}${stat('Listings', t.listings)}${stat('Approved', t.approved)}${stat('Approval rate', a.approval_rate + '%')}${stat('Earnings paid to users', money(t.earnings))}${stat('Withdrawn', money(t.withdrawn))}${stat('GST collected', money(t.gst_collected))}${stat('Platform fees', money(t.platform_fees))}${stat('RBI fees', money(t.rbi_fees))}${stat('Gift card sales', money(t.giftcard_sales))}${stat('Provider fees', money(t.provider_fees))}${stat('Pending withdrawals', t.pending_withdrawals)}${stat('Open tickets', t.open_tickets)}</div>
+    <div class="grid">${chart('Sign-ups', a.signups, '#3b82f6')}${chart('Listings submitted', a.listings, '#22c55e')}${chart('Listings approved', a.approved, '#16a34a')}${chart('Paid out', a.paid_out, '#f59e0b', true)}${chart('Gift card sales', a.giftcards, '#a855f7', true)}</div>
+    <h2>Top sellers</h2>${table(['Name', 'Email', 'Approved', 'Earned'], a.top_sellers.map((s) => `<tr><td>${esc(s.full_name)}</td><td>${esc(s.email)}</td><td>${s.listings}</td><td>${money(s.earned)}</td></tr>`))}
+    <div class="grid"><div>${table(['Category', 'Listings'], a.top_categories.map((c) => `<tr><td>${esc(c.category_code)}</td><td>${c.listings}</td></tr>`))}</div><div>${table(['Rejection reason', 'Count'], a.rejection_reasons.map((c) => `<tr><td>${esc(c.reason)}</td><td>${c.n}</td></tr>`))}</div></div>`;
+  };
+
+  // ---- providers ----
+  const PROV = { giftcard: ['Gift card supplier', { purchase: '/orders' }, 'Request body: {sku, quantity, reference}. Response must contain the codes array (field name below).', { codes: 'codes', ref: 'reference' }],
+    payout: ['Automatic payout', { payout: '/payouts' }, 'Request body: {reference, amount, currency, method, name, vpa | account_number+ifsc+bank_name}. Response must confirm success.', { success: 'success', ref: 'reference' }],
+    upi_verify: ['UPI ID and name check', { verify: '/vpa/verify' }, 'Request body: {vpa}. Response should contain the account name and a valid flag.', { valid: 'valid', name: 'name' }] };
+  V.providers = async () => {
+    const list = await api('/providers');
+    return `<h1>API providers</h1><p>Connect any provider by entering its base URL, endpoint paths and API key (taken from the provider's own documentation and dashboard). The key is stored encrypted and is never shown again. Without a provider, gift cards are delivered manually, payouts are marked paid by an admin, and UPI IDs get a format check only.</p>`
+      + list.map((p) => { const d = PROV[p.kind]; const c = p.config || {}; return `<form class="card pv" data-k="${p.kind}"><h2>${d[0]}</h2><p><small>${d[2]}</small></p>${chk('en-' + p.kind, p.enabled)}Enabled</span></label>${inp('nm-' + p.kind, 'Provider name', p.name)}${inp('bu-' + p.kind, 'Base URL (https://...)', p.base_url)}<label>API key ${p.has_key ? '(saved, leave blank to keep)' : ''}</label><input type="password" id="ak-${p.kind}" autocomplete="off">
+        ${Object.entries(d[1]).map(([op, def]) => inp(`pa-${p.kind}-${op}`, `Path for "${op}"`, (c.paths || {})[op] || def)).join('')}${inp('ah-' + p.kind, 'Auth header name', c.auth_header || 'Authorization')}${inp('ap-' + p.kind, 'Auth value prefix', c.auth_prefix ?? 'Bearer ')}
+        ${Object.entries(d[3]).map(([k, def]) => inp(`mp-${p.kind}-${k}`, `Response field for "${k}" (dot path)`, (c.map || {})[k] || def)).join('')}<div class="err" id="pe-${p.kind}"></div><div class="row"><button>Save</button>${p.kind === 'upi_verify' ? '<button type="button" class="sec" id="upt">Test a UPI ID</button>' : ''}</div></form>`; }).join('');
+  };
+  V.providers.bind = () => {
+    qa('form.pv').forEach((f) => { const k = f.dataset.k; const d = PROV[k]; f.onsubmit = async (e) => {
+      e.preventDefault();
+      const config = { paths: Object.fromEntries(Object.keys(d[1]).map((op) => [op, q(`#pa-${k}-${op}`).value])), auth_header: q('#ah-' + k).value, auth_prefix: q('#ap-' + k).value, map: Object.fromEntries(Object.keys(d[3]).map((m) => [m, q(`#mp-${k}-${m}`).value])) };
+      try { await api('/providers/' + k, { method: 'PUT', body: { name: q('#nm-' + k).value, base_url: q('#bu-' + k).value, api_key: q('#ak-' + k).value || undefined, enabled: q('#en-' + k).checked, config } }); alert('Saved'); route(); } catch (x) { q('#pe-' + k).textContent = x.message; }
+    }; });
+    const t = q('#upt'); if (t) t.onclick = async () => { const v = prompt('UPI ID to test'); if (!v) return; try { const r = await api('/providers/upi_verify/test', { method: 'POST', body: { vpa: v } }); alert(JSON.stringify(r, null, 2)); } catch (x) { fail(x); } };
+  };
+
+  // ---- giveaways ----
+  const DT = (d) => { const x = new Date(d); const p = (n) => String(n).padStart(2, '0'); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}T${p(x.getHours())}:${p(x.getMinutes())}`; };
+  const gForm = (g = {}, crit) => `<form id="gf" class="card"><h2>${g.id ? 'Edit giveaway' : 'New giveaway'}</h2>${inp('gt', 'Title', g.title || '')}<label>Description</label><textarea id="gd" rows="2">${esc(g.description || '')}</textarea>
+    <label>Period</label><select id="gp">${['daily', 'weekly', 'monthly', 'custom'].map((p) => `<option ${g.period === p ? 'selected' : ''}>${p}</option>`).join('')}</select>
+    <label>How users win</label><select id="gc">${Object.entries(crit).map(([k, l]) => `<option value="${k}" ${g.criteria === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+    ${inp('gg', 'Target (number of services, amount or referrals; ignored for leaderboard)', g.target ?? 1, 'type="number" step="0.01"')}${inp('gw', 'Number of winners', g.winners_count ?? 1, 'type="number" min="1"')}
+    ${inp('gs', 'Starts (leave blank for the current day, week or month)', g.starts_at ? DT(g.starts_at) : '', 'type="datetime-local"')}${inp('ge', 'Ends', g.ends_at ? DT(g.ends_at) : '', 'type="datetime-local"')}
+    ${inp('gpt', 'Prize title', g.prize_title || '')}<label>Prize description</label><textarea id="gpd" rows="2">${esc(g.prize_description || '')}</textarea><label>Prize image</label><input type="file" id="gi" accept="image/*">
+    <label>Details the winner must give (one per line: Label|type|optional; types text, textarea, phone, pincode, email)</label><textarea id="gf2" rows="4">${esc((g.winner_fields || []).map((f) => `${f.label}|${f.type}${f.required === false ? '|optional' : ''}`).join('\n') || 'Full name\nDelivery address|textarea\nPhone|phone')}</textarea>
+    ${chk('gr', g.require_photo)}Require a photo from the winner</span></label><label>Status</label><select id="gst">${['draft', 'active', 'cancelled'].map((s) => `<option ${g.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select><div id="gerr" class="err"></div><div class="row"><button>${g.id ? 'Save' : 'Create'}</button>${g.id ? '<button type="button" class="sec" id="gx">Cancel</button>' : ''}</div></form>`;
+  V.giveaways = async () => {
+    const [r, presets] = await Promise.all([api('/giveaways'), api('/giveaway-presets')]);
+    window.__gw = r.rows; window.__crit = r.criteria;
+    return `<h1>Giveaways</h1><div id="gform">${gForm({}, r.criteria)}</div>
+    <div class="card"><h2>Quick create from ${presets.length} templates</h2><select id="pr">${presets.map((p, i) => `<option value="${i}">${esc(p.title)} (${p.winners_count || 1} winner)</option>`).join('')}</select>${inp('prz', 'Prize title', 'Prize')}<button id="prgo" class="sec">Create draft from template</button></div>`
+      + table(['Title', 'Type', 'Window', 'Status', 'Winners', ''], r.rows.map((g) => `<tr><td>${esc(g.title)}<br><small>${esc(g.prize_title)}</small></td><td>${esc(g.period)} / ${esc(g.criteria)} ${g.criteria === 'leaderboard' ? '' : g.target}</td><td><small>${dtl(g.starts_at)}<br>${dtl(g.ends_at)}</small></td><td>${badge(g.status)}</td><td>${g.winners}</td><td class="row"><button class="sec gst" data-id="${g.id}">Standings</button><button class="sec ged" data-id="${g.id}">Edit</button>${g.status !== 'ended' && g.status !== 'cancelled' ? `<button class="gfin" data-id="${g.id}">Pick winners</button>` : ''}<button class="danger gdl" data-id="${g.id}">Delete</button></td></tr>`));
+  };
+  V.giveaways.bind = () => {
+    const submit = (id) => async (e) => {
+      e.preventDefault();
+      try { await api(id ? '/giveaways/' + id : '/giveaways', { method: id ? 'PUT' : 'POST', body: fd({ title: q('#gt').value, description: q('#gd').value, period: q('#gp').value, criteria: q('#gc').value, target: q('#gg').value, winners_count: q('#gw').value, starts_at: q('#gs').value ? new Date(q('#gs').value).toISOString() : '', ends_at: q('#ge').value ? new Date(q('#ge').value).toISOString() : '', prize_title: q('#gpt').value, prize_description: q('#gpd').value, image: q('#gi').files[0], winner_fields: q('#gf2').value, require_photo: q('#gr').checked, status: q('#gst').value }) }); route(); } catch (x) { q('#gerr').textContent = x.message; }
+    };
+    q('#gf').onsubmit = submit(null);
+    q('#prgo').onclick = async () => { try { await api('/giveaways/from-preset', { method: 'POST', body: { index: q('#pr').value, prize_title: q('#prz').value } }); route(); } catch (x) { fail(x); } };
+    qa('.ged').forEach((b) => b.onclick = () => { const g = window.__gw.find((x) => x.id === b.dataset.id); q('#gform').innerHTML = gForm(g, window.__crit); q('#gf').onsubmit = submit(g.id); q('#gx').onclick = () => route(); q('#gform').scrollIntoView(); });
+    qa('.gst').forEach((b) => b.onclick = async () => { const s = await api(`/giveaways/${b.dataset.id}/standings`); alert(s.slice(0, 40).map((r) => `#${r.rank} ${r.full_name} <${r.email}> score ${r.score}${r.qualifies ? ' (qualifies)' : ''}`).join('\n') || 'No entries yet'); });
+    qa('.gfin').forEach((b) => b.onclick = async () => { if (!confirm('Pick winners now? This ends the giveaway and cannot be undone.')) return; try { const r = await api(`/giveaways/${b.dataset.id}/finalize`, { method: 'POST' }); alert(`${r.winners} winner(s) picked out of ${r.qualified_total} entrants`); route(); } catch (x) { fail(x); } });
+    qa('.gdl').forEach((b) => b.onclick = async () => { if (!confirm('Delete this giveaway?')) return; try { await api('/giveaways/' + b.dataset.id, { method: 'DELETE' }); route(); } catch (x) { fail(x); } });
+  };
+  V.gwinners = async () => {
+    const [r, gl] = await Promise.all([api('/giveaway-winners'), api('/giveaways')]);
+    return `<h1>Giveaway winners</h1><div class="row"><a class="btn sec" href="/api/admin/export-giveaway-winners">Export CSV</a></div><div class="card"><h3>Add a winner manually</h3><label>Giveaway</label><select id="wg">${gl.rows.map((g) => `<option value="${g.id}">${esc(g.title)}</option>`).join('')}</select>${inp('we', 'User email')}<button id="wadd" class="sec">Add winner</button></div>`
+      + table(['Giveaway', 'Winner', 'Status', 'Details', ''], r.map((w) => `<tr><td>${esc(w.title)}<br><small>${esc(w.prize_title)} #${w.position}</small></td><td>${esc(w.full_name)}<br><small>${esc(w.email)}</small></td><td>${badge(w.status)}${w.reject_reason ? `<br><small>${esc(w.reject_reason)}</small>` : ''}</td><td><small>${Object.entries(w.details || {}).map(([k, v]) => `${esc(k)}: ${esc(v)}`).join('<br>')}</small>${w.has_photo ? `<br><a href="/api/admin/giveaway-winners/${w.id}/photo" target="_blank" rel="noopener">Photo</a>` : ''}</td>
+      <td class="row"><select class="wst" data-id="${w.id}">${['awaiting_details', 'details_submitted', 'accepted', 'rejected', 'shipped', 'received'].map((s) => `<option ${s === w.status ? 'selected' : ''}>${s}</option>`).join('')}</select><button class="sec wsv" data-id="${w.id}">Update</button><button class="sec wpub" data-id="${w.id}" data-v="${w.show_public ? 0 : 1}">${w.show_public ? 'Hide from wall' : 'Show on wall'}</button></td></tr>`));
+  };
+  V.gwinners.bind = () => {
+    q('#wadd').onclick = async () => { try { await api(`/giveaways/${q('#wg').value}/winners`, { method: 'POST', body: { email: q('#we').value } }); route(); } catch (x) { fail(x); } };
+    qa('.wsv').forEach((b) => b.onclick = async () => { const status = q(`.wst[data-id="${b.dataset.id}"]`).value; const body = { status }; if (status === 'rejected') { body.reject_reason = prompt('Reason shown to the winner'); if (!body.reject_reason) return; } else { const n = prompt('Note for the winner (optional)'); if (n) body.admin_note = n; } try { await api('/giveaway-winners/' + b.dataset.id, { method: 'PUT', body }); route(); } catch (x) { fail(x); } });
+    qa('.wpub').forEach((b) => b.onclick = async () => { try { await api('/giveaway-winners/' + b.dataset.id, { method: 'PUT', body: { show_public: b.dataset.v === '1' } }); route(); } catch (x) { fail(x); } });
+  };
+
+  // ---- CMS: blog posts and SEO pages ----
+  V.cms = async (arg) => {
+    const kind = arg === 'seo' ? 'seo' : 'blog'; const r = await api('/cms?kind=' + kind); window.__cms = r; window.__cmsKind = kind;
+    return `<h1>${kind === 'blog' ? 'Blog posts' : 'SEO pages'}</h1><p>${kind === 'blog' ? 'Published at /blog/your-slug.' : 'Published at /p/your-slug. Use these for keyword landing pages.'} Pages are rendered on the server so search engines can read them, and /sitemap.xml lists them automatically.</p><div id="cform"></div><button id="cnew">New ${kind === 'blog' ? 'post' : 'page'}</button>`
+      + table(['Title', 'Slug', 'Status', 'Updated', ''], r.map((p) => `<tr><td>${esc(p.title)}</td><td>/${kind === 'blog' ? 'blog' : 'p'}/${esc(p.slug)}</td><td>${badge(p.status)}</td><td>${dtl(p.updated_at)}</td><td class="row"><button class="sec ce" data-id="${p.id}">Edit</button>${p.status === 'published' ? `<a class="btn sec" target="_blank" href="/${kind === 'blog' ? 'blog' : 'p'}/${esc(p.slug)}">View</a>` : ''}<button class="danger cd" data-id="${p.id}">Delete</button></td></tr>`));
+  };
+  V.cms.bind = () => {
+    const kind = window.__cmsKind;
+    const open = (p = {}) => {
+      q('#cform').innerHTML = `<form id="cf2" class="card"><h2>${p.id ? 'Edit' : 'New'}</h2>${inp('ct', 'Title', p.title || '')}${inp('cs', 'Slug (blank = from title)', p.slug || '')}${inp('cx', 'Short summary', p.excerpt || '')}<label>Body (blank line = new paragraph, "## " heading, "- " list items; {{SITE}} = site name)</label><textarea id="cb" rows="16">${esc(p.body || '')}</textarea>
+        <label>Cover image (optional)</label><input type="file" id="cv" accept="image/*">${inp('cmt', 'SEO title (up to 70 characters)', p.meta_title || '', 'maxlength=70')}${inp('cmd', 'SEO description (up to 170 characters)', p.meta_description || '', 'maxlength=170')}${inp('ck', 'Keywords (comma separated)', p.keywords || '')}
+        <label>Status</label><select id="cst"><option ${p.status !== 'published' ? 'selected' : ''}>draft</option><option ${p.status === 'published' ? 'selected' : ''}>published</option></select><div id="cerr" class="err"></div><button>Save</button></form>`;
+      q('#cf2').onsubmit = async (e) => { e.preventDefault(); try { await api('/cms', { method: 'POST', body: fd({ id: p.id, kind, title: q('#ct').value, slug: q('#cs').value, excerpt: q('#cx').value, body: q('#cb').value, cover: q('#cv').files[0], meta_title: q('#cmt').value, meta_description: q('#cmd').value, keywords: q('#ck').value, status: q('#cst').value }) }); route(); } catch (x) { q('#cerr').textContent = x.message; } };
+      q('#cform').scrollIntoView();
+    };
+    q('#cnew').onclick = () => open();
+    qa('.ce').forEach((b) => b.onclick = () => open(window.__cms.find((x) => x.id === b.dataset.id)));
+    qa('.cd').forEach((b) => b.onclick = async () => { if (!confirm('Delete this page?')) return; try { await api('/cms/' + b.dataset.id, { method: 'DELETE' }); route(); } catch (x) { fail(x); } });
+  };
+
+  // ---- auto payout button on withdrawals ----
+  const _wb = V.withdrawals.bind;
+  V.withdrawals.bind = () => {
+    _wb();
+    qa('.wd[data-a="paid"]').forEach((b) => {
+      const a = document.createElement('button'); a.className = 'sec'; a.textContent = 'Pay via API'; a.onclick = async () => {
+        if (!confirm('Send this payout through the configured payout provider?')) return;
+        try { const r = await api(`/withdrawals/${b.dataset.id}/auto-pay`, { method: 'POST', body: {} }); alert('Paid. Reference: ' + r.reference); route(); } catch (x) { fail(x); }
+      };
+      b.parentNode.insertBefore(a, b.nextSibling);
     });
   };
 })();

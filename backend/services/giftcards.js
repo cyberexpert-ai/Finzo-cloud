@@ -9,7 +9,15 @@ const { encrypt, decrypt } = require('./crypto');
 const { notify } = require('./notify');
 const { AppError } = wallet;
 
+const providers = require('./providers');
 const providerName = () => (process.env.GIFTCARD_PROVIDER || 'manual').toLowerCase();
+/** Env provider wins; otherwise the supplier configured in the admin panel; otherwise manual delivery. */
+async function resolveProvider() {
+  const env = providerName();
+  if (env !== 'manual') return env;
+  return (await providers.isEnabled('giftcard')) ? 'custom' : 'manual';
+}
+const providerFeePercent = async () => Math.max(0, Number(await db.getSetting('giftcard_provider_fee_percent', 0)) || 0);
 function loadProvider(name) {
   if (name === 'manual') return null;
   if (!/^[a-z0-9_-]+$/.test(name)) throw new AppError('Invalid gift card provider name', 500);
@@ -19,11 +27,12 @@ function loadProvider(name) {
 async function catalog(userId) {
   const cards = (await db.query(`SELECT id,brand,name,description,price,image_path,stock,max_per_order FROM gift_cards WHERE active ORDER BY sort_order, brand, price`)).rows;
   const gst = await features.gstSettings();
+  const pfee = await providerFeePercent();
   const bal = userId ? Number((await db.query('SELECT available FROM wallets WHERE user_id=$1', [userId])).rows[0]?.available || 0) : 0;
   return {
-    gst_percent: gst.onGiftCard ? gst.percent : 0, balance: bal,
+    gst_percent: gst.onGiftCard ? gst.percent : 0, provider_fee_percent: pfee, balance: bal,
     cards: cards.map((c) => {
-      const unitTotal = Number(c.price) + (gst.onGiftCard ? features.gstOf(c.price, gst.percent) : 0);
+      const unitTotal = Number(c.price) + features.gstOf(c.price, pfee) + (gst.onGiftCard ? features.gstOf(c.price + features.gstOf(c.price, pfee), gst.percent) : 0);
       const byBalance = Math.floor(bal / unitTotal);
       const max = Math.max(0, Math.min(byBalance, c.max_per_order, c.stock == null ? Infinity : c.stock));
       return { id: c.id, brand: c.brand, name: c.name, description: c.description, price: Number(c.price), image_url: c.image_path ? `/media/${c.image_path}` : null, in_stock: c.stock == null || c.stock > 0, unit_total: features.round2(unitTotal), max_quantity: max };
@@ -39,8 +48,10 @@ async function quote(cardId, quantity) {
   if (q > card.max_per_order) throw new AppError(`You can buy at most ${card.max_per_order} at a time`);
   const gst = await features.gstSettings();
   const subtotal = features.round2(Number(card.price) * q);
-  const gstAmount = gst.onGiftCard ? features.gstOf(subtotal, gst.percent) : 0;
-  return { card, quantity: q, unit_price: Number(card.price), subtotal, gst_percent: gst.onGiftCard ? gst.percent : 0, gst_amount: gstAmount, total: features.round2(subtotal + gstAmount) };
+  const pct = await providerFeePercent();
+  const providerFee = features.gstOf(subtotal, pct); // provider fee is charged on the card price; GST applies to price + provider fee
+  const gstAmount = gst.onGiftCard ? features.gstOf(subtotal + providerFee, gst.percent) : 0;
+  return { card, quantity: q, unit_price: Number(card.price), subtotal, provider_fee_percent: pct, provider_fee: providerFee, gst_percent: gst.onGiftCard ? gst.percent : 0, gst_amount: gstAmount, total: features.round2(subtotal + providerFee + gstAmount) };
 }
 
 async function purchase(userId, cardId, quantity, idempotencyKey) {
@@ -57,12 +68,12 @@ async function purchase(userId, cardId, quantity, idempotencyKey) {
     if (!st.rowCount) throw new AppError('Not enough stock');
     const code = ids.giftOrderId();
     const row = (await c.query(
-      `INSERT INTO gift_card_orders(order_code,user_id,gift_card_id,card_name,quantity,unit_price,subtotal,gst_percent,gst_amount,total,provider,idempotency_key)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [code, userId, qt.card.id, `${qt.card.brand} ${qt.card.name}`, qt.quantity, qt.unit_price, qt.subtotal, qt.gst_percent, qt.gst_amount, qt.total, providerName(), idempotencyKey || null])).rows[0];
+      `INSERT INTO gift_card_orders(order_code,user_id,gift_card_id,card_name,quantity,unit_price,subtotal,gst_percent,gst_amount,total,provider,idempotency_key,provider_fee)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+      [code, userId, qt.card.id, `${qt.card.brand} ${qt.card.name}`, qt.quantity, qt.unit_price, qt.subtotal, qt.gst_percent, qt.gst_amount, qt.total, await resolveProvider(), idempotencyKey || null, qt.provider_fee])).rows[0];
     await c.query('UPDATE wallets SET available=available-$2, updated_at=now() WHERE user_id=$1', [userId, qt.total]);
     await wallet.recordTxn(c, { userId, type: 'giftcard_purchase', amount: qt.total, reference: code, idempotencyKey: `gc:${row.id}` });
-    await notify(userId, 'giftcard_order', 'Gift card order placed', `${row.card_name} x${row.quantity} (${code}) - total ${qt.total} including GST ${qt.gst_amount}.`, { dedupeKey: `gc-new:${row.id}`, q: c });
+    await notify(userId, 'giftcard_order', 'Gift card order placed', `${row.card_name} x${row.quantity} (${code}) - total ${qt.total} including provider fee ${qt.provider_fee} and GST ${qt.gst_amount}.`, { dedupeKey: `gc-new:${row.id}`, q: c });
     return row;
   });
   if (order.duplicate) return publicOrder(order, false);
@@ -112,7 +123,7 @@ async function refund(orderId, adminId, reason) {
 }
 
 function publicOrder(o, withCodes) {
-  const out = { order_code: o.order_code, card_name: o.card_name, quantity: o.quantity, unit_price: Number(o.unit_price), subtotal: Number(o.subtotal), gst_percent: Number(o.gst_percent), gst_amount: Number(o.gst_amount), total: Number(o.total), status: o.status, created_at: o.created_at, fulfilled_at: o.fulfilled_at };
+  const out = { order_code: o.order_code, card_name: o.card_name, quantity: o.quantity, unit_price: Number(o.unit_price), subtotal: Number(o.subtotal), provider_fee: Number(o.provider_fee || 0), gst_percent: Number(o.gst_percent), gst_amount: Number(o.gst_amount), total: Number(o.total), status: o.status, created_at: o.created_at, fulfilled_at: o.fulfilled_at };
   if (withCodes && o.status === 'fulfilled' && o.codes_encrypted) out.codes = decrypt(o.codes_encrypted).codes;
   return out;
 }

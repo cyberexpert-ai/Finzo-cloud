@@ -30,9 +30,11 @@ function buildApp() {
   app.use('/api/public', require('./routes/public'));
   app.use('/api/auth', require('./routes/auth2'));
   app.use('/api/auth', require('./routes/auth'));
+  app.use('/api/admin', require('./routes/admin3'));
   app.use('/api/admin', require('./routes/admin2')); // before admin.js: overrides banners, paid-with-proof
   app.use('/api/admin', require('./routes/admin'));
   app.use('/api/telegram', require('./routes/telegram'));
+  app.use('/api', require('./routes/user3'));
   app.use('/api', require('./routes/user2')); // before user.js: overrides sell, withdrawals
   app.use('/api', require('./routes/user'));
 

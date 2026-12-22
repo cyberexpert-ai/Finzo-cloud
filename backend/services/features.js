@@ -4,12 +4,12 @@ const db = require('../db');
 
 const FEATURE_DEFAULTS = {
   sell: true, bulk: true, mylistings: true, balance: true, payout: true, withdrawals: true, giftcards: true,
-  referrals: true, notifications: true, support: true, livechat: true, tutorials: true, profile: true, settings: true, website: true,
+  referrals: true, notifications: true, support: true, livechat: true, tutorials: true, profile: true, settings: true, website: true, giveaways: true, leaderboard: true,
 };
 const FEATURE_LABELS = {
   sell: 'Sell services', bulk: 'Bulk submission', mylistings: 'My listings / services', balance: 'Balance / wallet', payout: 'Payout accounts',
   withdrawals: 'Withdrawals', giftcards: 'Gift cards', referrals: 'Referrals', notifications: 'Notifications', support: 'Support tickets',
-  livechat: 'Live chat', tutorials: 'Tutorials', profile: 'Profile', settings: 'Settings', website: 'Open website button',
+  livechat: 'Live chat', tutorials: 'Tutorials', profile: 'Profile', settings: 'Settings', website: 'Open website button', giveaways: 'Giveaways and prizes', leaderboard: 'Leaderboard',
 };
 
 async function getFeatures() {
@@ -33,4 +33,16 @@ async function gstSettings() {
   };
 }
 
-module.exports = { FEATURE_DEFAULTS, FEATURE_LABELS, getFeatures, isEnabled, gstOf, gstSettings, round2 };
+/** Withdrawal charges: platform fee (flat + %), RBI / payment-network fee (flat + %, bank and UPI only) and GST (on the amount). */
+async function feeConfig() {
+  const n = async (k) => Math.max(0, Number(await db.getSetting(k, 0)) || 0);
+  return { platform_fee_flat: await n('withdrawal_fee'), platform_fee_percent: await n('platform_fee_percent'), rbi_fee_flat: await n('rbi_fee_flat'), rbi_fee_percent: await n('rbi_fee_percent'), giftcard_provider_fee_percent: await n('giftcard_provider_fee_percent') };
+}
+function withdrawalCharges(amount, cfg, gstPercent) {
+  const platform = round2(cfg.platform_fee_flat + gstOf(amount, cfg.platform_fee_percent));
+  const rbi = round2(cfg.rbi_fee_flat + gstOf(amount, cfg.rbi_fee_percent));
+  const gst = gstOf(amount, gstPercent);
+  return { platform, rbi, gst, fee: round2(platform + rbi), net: round2(amount - platform - rbi - gst) };
+}
+
+module.exports = { feeConfig, withdrawalCharges, FEATURE_DEFAULTS, FEATURE_LABELS, getFeatures, isEnabled, gstOf, gstSettings, round2 };

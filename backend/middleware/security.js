@@ -25,6 +25,8 @@ const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 20, standardHeader
 // CSRF: state-changing requests with a cookie session must echo the session's csrf token in X-CSRF-Token.
 function csrf(req, res, next) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  // Entry points that establish a new session never act on an existing one, so a stale cookie must not block them.
+  if (/^\/(auth\/(login|register|firebase|forgot|reset|telegram)|admin\/login)\/?$/.test(req.path)) return next();
   if (!req.session) return next(); // unauthenticated endpoints (login/register) are protected by SameSite + rate limits
   if (req.headers['x-csrf-token'] && req.headers['x-csrf-token'] === req.session.csrf_token) return next();
   return res.status(403).json({ error: 'CSRF check failed' });

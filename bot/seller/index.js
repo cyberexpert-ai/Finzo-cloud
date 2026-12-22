@@ -14,24 +14,25 @@ const features = require('../../backend/services/features');
 const proofs = require('../../backend/services/proofs');
 const telegramLink = require('../../backend/services/telegramLink');
 const brand = require('../../backend/services/brand');
+const giveawaysSvc = require('../../backend/services/giveaways');
 const { esc } = require('../../backend/services/telegram');
 const mediaSvc = require('../../backend/services/media');
 
 // In-memory conversation state (single instance). For multi-instance deploys move this to Redis.
 const state = new Map();
 
-const L = { SELL: '💼 Sell Services', LIST: '📋 My Services', BAL: '💰 Balance', PAY: '🏦 Payout', GIFT: '🎁 Gift Cards', REF: '👥 My Referrals', NOTIF: '🔔 Notifications', SUP: '🎧 Support', TUT: '📚 Tutorials', PROF: '👤 Profile', SET: '⚙️ Settings', WEB: '🌐 Open Website' };
+const L = { SELL: '💼 Sell Services', LIST: '📋 My Services', BAL: '💰 Balance', PAY: '🏦 Payout', GIFT: '🎁 Gift Cards', REF: '👥 My Referrals', NOTIF: '🔔 Notifications', SUP: '🎧 Support', TUT: '📚 Tutorials', GW: '🏆 Giveaways', LB: '📊 Leaderboard', PROF: '👤 Profile', SET: '⚙️ Settings', WEB: '🌐 Open Website' };
 const LABELS = new Set(Object.values(L));
 const COMMANDS = [
   { command: 'start', description: 'Start / main menu' }, { command: 'sell', description: 'Sell a service' }, { command: 'listings', description: 'My services' },
   { command: 'balance', description: 'Wallet balance' }, { command: 'withdraw', description: 'Withdraw money' }, { command: 'giftcards', description: 'Buy gift cards' },
   { command: 'referrals', description: 'Referral link' }, { command: 'notifications', description: 'Notifications' }, { command: 'support', description: 'Contact support' },
-  { command: 'profile', description: 'My profile' }, { command: 'cancel', description: 'Cancel what I am doing' },
+  { command: 'giveaways', description: 'Giveaways' }, { command: 'leaderboard', description: 'Leaderboard' }, { command: 'profile', description: 'My profile' }, { command: 'cancel', description: 'Cancel what I am doing' },
 ];
 
 async function mainMenu() {
   const f = await features.getFeatures();
-  const items = [[L.SELL, f.sell], [L.LIST, f.mylistings], [L.BAL, f.balance], [L.PAY, f.payout], [L.GIFT, f.giftcards], [L.REF, f.referrals], [L.NOTIF, f.notifications],
+  const items = [[L.SELL, f.sell], [L.LIST, f.mylistings], [L.BAL, f.balance], [L.PAY, f.payout], [L.GIFT, f.giftcards], [L.REF, f.referrals], [L.GW, f.giveaways], [L.LB, f.leaderboard], [L.NOTIF, f.notifications],
     [L.SUP, f.support], [L.TUT, f.tutorials], [L.PROF, f.profile], [L.SET, f.settings], [L.WEB, f.website]].filter(([, on]) => on !== false).map(([l]) => l);
   const rows = []; for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
   return Markup.keyboard(rows).resize();
@@ -344,6 +345,18 @@ function createBot() {
     const s = await referrals.stats(ctx.state.user.id);
     const link = config.bots.sellerUsername ? `https://t.me/${config.bots.sellerUsername}?start=ref_${s.code}` : `${util.appUrl(`#/register?ref=${s.code}`)}`;
     ctx.reply(`👥 Referrals: ${s.total} (qualified ${s.qualified})\n🎁 Rewards paid: ${s.paid_rewards}\n🔗 Link: ${link}`);
+  });
+  both(L.GW, 'giveaways', 'giveaways', async (ctx) => {
+    const list = await giveawaysSvc.listActive(ctx.state.user.id);
+    if (!list.length) return ctx.reply('🏆 No giveaways are running right now. Check back soon!');
+    const lines = list.filter((g) => g.status === 'active').slice(0, 8).map((g) => `🏆 <b>${esc(g.title)}</b> (${esc(g.period)})\n🎁 Prize: ${esc(g.prize_title)}\n🎯 ${esc(g.criteria_label)}${g.criteria === 'leaderboard' ? '' : `: ${g.target}`}\n📈 Your progress: ${g.my_progress ? g.my_progress.score : 0}${g.my_progress && g.my_progress.rank ? ` (rank ${g.my_progress.rank})` : ''}`);
+    return ctx.reply(lines.join('\n\n') || '🏆 No active giveaways.', { parse_mode: 'HTML' });
+  });
+  both(L.LB, 'leaderboard', 'leaderboard', async (ctx) => {
+    const r = await giveawaysSvc.leaderboard('week', ctx.state.user.id);
+    const medal = ['🥇', '🥈', '🥉'];
+    const top = r.rows.slice(0, 10).map((x) => `${medal[x.rank - 1] || `${x.rank}.`} ${esc(x.name)} - ${x.listings} approved`).join('\n');
+    return ctx.reply(`📊 <b>Weekly leaderboard</b>\n\n${top || 'No approved services yet this week.'}\n\n${r.mine ? `📍 You are #${r.mine.rank} with ${r.mine.listings} approved` : '📍 Get a service approved to join the board.'}`, { parse_mode: 'HTML' });
   });
   both(L.NOTIF, 'notifications', 'notifications', async (ctx) => {
     const r = (await db.query('SELECT title,body,created_at FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 8', [ctx.state.user.id])).rows;

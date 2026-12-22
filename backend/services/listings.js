@@ -85,7 +85,7 @@ async function createListing(userId, { extra = null, categoryCode, email, firstN
   if (dup) throw new AppError('A listing for this email and category already exists', 409);
 
   return db.tx(async (c) => {
-    const code = 'LST' + (await c.query("SELECT nextval('listing_seq') n")).rows[0].n;
+    const code = require('./ids').mixedId(10);
     const l = (await c.query(
       `INSERT INTO listings(listing_code,user_id,category_code,service_name,description,contact_email,first_name,surname,service_created_at,price,pricing_snapshot,fingerprint,source,bulk_batch_id,extra)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,

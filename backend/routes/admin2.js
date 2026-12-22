@@ -32,7 +32,7 @@ router.get('/app-settings', requireAdmin('read'), wrap(async (_req, res) => {
   const gst = await features.gstSettings();
   res.json({
     site_name: await db.getSetting('site_name', 'FINZO CLOUD'), company_name: await db.getSetting('company_name', ''),
-    gst_percent: gst.percent, gst_on_withdrawal: gst.onWithdrawal, gst_on_giftcard: gst.onGiftCard,
+    gst_percent: gst.percent, gst_on_withdrawal: gst.onWithdrawal, gst_on_giftcard: gst.onGiftCard, fees: await features.feeConfig(),
     features: await features.getFeatures(), feature_labels: features.FEATURE_LABELS,
     supported_payment_methods: await db.getSetting('supported_payment_methods', ['bank', 'upi']),
     withdrawal_channel_id: await db.getSetting('withdrawal_channel_id', ''), signup_channel_id: await db.getSetting('signup_channel_id', ''),
@@ -46,6 +46,10 @@ router.put('/app-settings', requireAdmin('*'), wrap(async (req, res) => {
   if (b.site_name !== undefined) { const v = String(b.site_name).trim(); if (v.length < 2 || v.length > 40) throw new AppError('Site name must be 2-40 characters'); set.site_name = v; }
   if (b.company_name !== undefined) set.company_name = String(b.company_name).trim().slice(0, 40);
   if (b.gst_percent !== undefined) { const v = Number(b.gst_percent); if (!(v >= 0 && v <= 100)) throw new AppError('GST must be between 0 and 100'); set.gst_percent = v; }
+  for (const [k, key] of [['platform_fee_flat', 'withdrawal_fee'], ['platform_fee_percent', 'platform_fee_percent'], ['rbi_fee_flat', 'rbi_fee_flat'], ['rbi_fee_percent', 'rbi_fee_percent'], ['giftcard_provider_fee_percent', 'giftcard_provider_fee_percent']]) {
+    if (b[k] === undefined) continue; const v = Number(b[k]);
+    if (!(v >= 0 && v <= (k.endsWith('percent') ? 100 : 100000))) throw new AppError(`${k} is out of range`); set[key] = v;
+  }
   for (const k of ['gst_on_withdrawal', 'gst_on_giftcard', 'channel_attach_proof']) if (b[k] !== undefined) set[k] = bool(b[k]);
   if (b.features) { const f = {}; for (const k of Object.keys(features.FEATURE_DEFAULTS)) if (k in b.features) f[k] = bool(b.features[k]); set.features = { ...(await features.getFeatures()), ...f }; }
   if (b.supported_payment_methods) { const m = b.supported_payment_methods.filter((x) => ['bank', 'upi'].includes(x)); set.supported_payment_methods = m; }

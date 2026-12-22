@@ -42,11 +42,11 @@ router.post('/listings', requireUser, upload.single('screenshot'), wrap(async (r
 // ---- withdrawals with GST + proof ----
 router.get('/withdrawal-settings', requireUser, wrap(async (_req, res) => {
   const gst = await features.gstSettings();
-  res.json({ min: await db.getSetting('min_withdrawal'), max: await db.getSetting('max_withdrawal'), fee: await db.getSetting('withdrawal_fee'),
+  res.json({ min: await db.getSetting('min_withdrawal'), max: await db.getSetting('max_withdrawal'), fee: await db.getSetting('withdrawal_fee'), ...(await features.feeConfig()),
     processing_time: await db.getSetting('withdrawal_processing_time'), gst_percent: gst.onWithdrawal ? gst.percent : 0, methods: await db.getSetting('supported_payment_methods', ['bank', 'upi']) });
 }));
 router.get('/withdrawals', requireUser, wrap(async (req, res) => {
-  const r = await db.query(`SELECT w.withdrawal_code,w.order_id,w.amount,w.fee,w.gst_amount,w.net_amount,w.status,w.rejection_reason,w.payment_reference,w.created_at,w.paid_at,
+  const r = await db.query(`SELECT w.withdrawal_code,w.order_id,w.amount,w.fee,w.platform_fee,w.rbi_fee,w.gst_amount,w.net_amount,w.status,w.rejection_reason,w.payment_reference,w.created_at,w.paid_at,
       (w.proof_path IS NOT NULL) AS has_proof,b.masked,b.method FROM withdrawals w JOIN bank_accounts b ON b.id=w.bank_account_id WHERE w.user_id=$1 ORDER BY w.created_at DESC`, [req.user.id]);
   res.json(r.rows);
 }));
@@ -62,7 +62,7 @@ router.get('/withdrawals/:code/proof', requireUser, wrap(async (req, res) => { /
 router.get('/gift-cards', requireUser, wrap(async (req, res) => res.json(await giftcards.catalog(req.user.id))));
 router.get('/gift-cards/quote', requireUser, wrap(async (req, res) => {
   const q = await giftcards.quote(req.query.card, req.query.quantity);
-  res.json({ quantity: q.quantity, unit_price: q.unit_price, subtotal: q.subtotal, gst_percent: q.gst_percent, gst_amount: q.gst_amount, total: q.total });
+  res.json({ quantity: q.quantity, unit_price: q.unit_price, subtotal: q.subtotal, provider_fee_percent: q.provider_fee_percent, provider_fee: q.provider_fee, gst_percent: q.gst_percent, gst_amount: q.gst_amount, total: q.total });
 }));
 router.post('/gift-cards/:id/buy', requireUser, wrap(async (req, res) => {
   const o = await giftcards.purchase(req.user.id, req.params.id, req.body.quantity, req.headers['idempotency-key'] || req.body.idempotencyKey);

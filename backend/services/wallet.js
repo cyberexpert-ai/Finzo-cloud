@@ -15,7 +15,7 @@ async function lockWallet(client, userId) {
 }
 
 async function recordTxn(client, { userId, type, amount, listingId = null, withdrawalId = null, reference = null, idempotencyKey = null }) {
-  const code = 'TXN' + (await client.query("SELECT nextval('txn_seq') n")).rows[0].n;
+  const code = ids.mixedId(10);
   const r = await client.query(
     `INSERT INTO transactions(txn_code,user_id,type,amount,listing_id,withdrawal_id,reference,idempotency_key)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (idempotency_key) DO NOTHING RETURNING *`,
@@ -55,18 +55,21 @@ async function getWallet(userId) {
 async function saveBankAccount(userId, { method, holderName, accountNumber, bankName, ifsc, upi }) {
   const supported = await db.getSetting('supported_payment_methods', ['bank', 'upi']);
   if (!supported.includes(method)) throw new AppError('This payout method is not available');
-  let details; let masked;
+  let details; let masked; let verifiedName = null; let verifyStatus = 'unchecked';
   if (method === 'bank') {
     if (!holderName || !bankName || !/^\d{6,20}$/.test(accountNumber || '') || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test((ifsc || '').toUpperCase())) throw new AppError('Invalid bank details');
     details = { bankName, accountNumber, ifsc: ifsc.toUpperCase() };
     masked = `${bankName} ${maskAccount(accountNumber)}`;
   } else if (method === 'upi') {
-    if (!holderName || !/^[\w.\-]{2,}@[\w]{2,}$/.test(upi || '')) throw new AppError('Invalid UPI ID');
+    if (!holderName) throw new AppError('Account holder name is required');
+    const v = await require('./upi').verify(upi);
+    if (!v.valid) throw new AppError(v.reason || 'Invalid UPI ID');
+    upi = String(upi).trim().toLowerCase(); verifiedName = v.name; verifyStatus = v.checked ? 'verified' : 'format_only';
     details = { upi }; masked = upi.replace(/^(.{2}).*(@.*)$/, '$1***$2');
   } else throw new AppError('Unknown method');
   const r = await db.query(
-    `INSERT INTO bank_accounts(user_id,method,holder_name,encrypted_details,masked) VALUES ($1,$2,$3,$4,$5) RETURNING id, method, holder_name, masked`,
-    [userId, method, holderName, encrypt(details), masked]);
+    `INSERT INTO bank_accounts(user_id,method,holder_name,encrypted_details,masked,verified_name,verify_status) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, method, holder_name, masked, verified_name, verify_status`,
+    [userId, method, holderName, encrypt(details), masked, verifiedName, verifyStatus]);
   return r.rows[0];
 }
 
@@ -74,11 +77,10 @@ async function requestWithdrawal(userId, bankAccountId, amount, idempotencyKey) 
   amount = Number(amount);
   const min = Number(await db.getSetting('min_withdrawal', 100));
   const max = Number(await db.getSetting('max_withdrawal', 50000));
-  const fee = Number(await db.getSetting('withdrawal_fee', 0));
   if (!(await features.isEnabled('withdrawals'))) throw new AppError('Withdrawals are currently disabled');
   const gstCfg = await features.gstSettings();
-  const gst = gstCfg.onWithdrawal ? features.gstOf(amount, gstCfg.percent) : 0;
-  const net = features.round2(amount - fee - gst);
+  const ch = features.withdrawalCharges(amount, await features.feeConfig(), gstCfg.onWithdrawal ? gstCfg.percent : 0);
+  const fee = ch.fee; const gst = ch.gst; const net = ch.net;
   if (!(net > 0)) throw new AppError('Amount is too small after fee and GST');
   if (!(amount >= min)) throw new AppError(`Minimum withdrawal is ${min}`);
   if (amount > max) throw new AppError(`Maximum withdrawal is ${max}`);
@@ -93,13 +95,13 @@ async function requestWithdrawal(userId, bankAccountId, amount, idempotencyKey) 
     }
     const wallet = await lockWallet(c, userId);
     if (Number(wallet.available) < amount) throw new AppError('Insufficient available balance');
-    const code = 'WD' + (await c.query("SELECT nextval('txn_seq') n")).rows[0].n;
+    const code = ids.mixedId(10);
     const row = (await c.query(
-      `INSERT INTO withdrawals(withdrawal_code,user_id,bank_account_id,amount,fee,idempotency_key,order_id,gst_amount,net_amount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [code, userId, bankAccountId, amount, fee, idempotencyKey || null, ids.orderId(), gst, net])).rows[0];
+      `INSERT INTO withdrawals(withdrawal_code,user_id,bank_account_id,amount,fee,idempotency_key,order_id,gst_amount,net_amount,platform_fee,rbi_fee) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [code, userId, bankAccountId, amount, fee, idempotencyKey || null, ids.orderId(), gst, net, ch.platform, ch.rbi])).rows[0];
     await c.query('UPDATE wallets SET available=available-$2, hold=hold+$2, updated_at=now() WHERE user_id=$1', [userId, amount]);
     await recordTxn(c, { userId, type: 'withdrawal_hold', amount, withdrawalId: row.id, idempotencyKey: `wdhold:${row.id}` });
-    await notify(userId, 'withdrawal_requested', 'Withdrawal requested', `${code} for ${amount} is pending review. You will receive ${net} after fee ${fee} and GST ${gst}.`, { dedupeKey: `wd-req:${row.id}`, q: c });
+    await notify(userId, 'withdrawal_requested', 'Withdrawal requested', `${code} for ${amount} is pending review. You will receive ${net} after platform fee ${ch.platform}, RBI fee ${ch.rbi} and GST ${gst}.`, { dedupeKey: `wd-req:${row.id}`, q: c });
     return row;
   });
   return w;
