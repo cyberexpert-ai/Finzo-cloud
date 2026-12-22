@@ -40,6 +40,7 @@ function acceptUpload(file, allowedMimes, maxBytes) {
     if (!SIG[file.mimetype](headOf(file.path))) throw Object.assign(new Error('File content does not match its type'), { status: 400 });
     const name = `${crypto.randomUUID()}.${EXT[file.mimetype]}`;
     fs.renameSync(file.path, path.join(mediaDir(), name));
+    require('./filestore').persist(path.join(mediaDir(), name));
     return { name, mime: file.mimetype };
   } catch (e) { discard(file); throw e; }
 }
@@ -47,6 +48,7 @@ function discard(file) { try { if (file && file.path) fs.unlinkSync(file.path); 
 function removeMedia(name) {
   if (!name) return;
   try { fs.unlinkSync(path.join(mediaDir(), path.basename(name))); } catch { /* already gone */ }
+  require('./filestore').forget(path.join(mediaDir(), path.basename(name)));
 }
 const urlFor = (name) => (name ? `/media/${path.basename(name)}` : null);
 const fileFor = (name) => path.join(mediaDir(), path.basename(name));

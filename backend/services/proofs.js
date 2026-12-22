@@ -12,6 +12,7 @@ function save(buffer, mime) {
   const dir = path.join(config.storageDir, 'proofs'); fs.mkdirSync(dir, { recursive: true });
   const name = `${crypto.randomUUID()}.${EXT[mime]}`;
   fs.writeFileSync(path.join(dir, name), buffer);
+  require('./filestore').persist(path.join(dir, name));
   return `proofs/${name}`;
 }
 const fileFor = (rel) => path.join(config.storageDir, 'proofs', path.basename(String(rel)));

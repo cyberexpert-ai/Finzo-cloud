@@ -31,6 +31,7 @@ function saveScreenshot(buffer, mime) {
   fs.mkdirSync(dir, { recursive: true });
   const name = `${crypto.randomUUID()}.${EXT[mime]}`;
   fs.writeFileSync(path.join(dir, name), buffer);
+  require('./filestore').persist(path.join(dir, name));
   return `screenshots/${name}`;
 }
 
