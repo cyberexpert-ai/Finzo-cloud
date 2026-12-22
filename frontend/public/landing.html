@@ -11,6 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap">
 <link rel="stylesheet" href="/css/landing.css">
+<link rel="stylesheet" href="/css/anim.css">
 </head>
 <body>
 <div class="progress" id="progress"></div>
@@ -22,7 +23,7 @@
 <header class="nav" id="nav">
   <a class="brand" href="/"><img src="{{LOGO}}" width="34" height="30" alt="">FINZO CLOUD</a>
   <nav class="nav-links" id="navlinks">
-    <a href="#how">How it works</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#wallet">Payouts</a><a href="#giftcards">Gift cards</a><a href="#bots">Telegram</a><a href="#security">Security</a><a href="#faq">FAQ</a>
+    <a href="#demo">Demo</a><a href="#how">How it works</a><a href="#features">Features</a><a href="#pricing">Pricing</a><a href="#wallet">Payouts</a><a href="#giftcards">Gift cards</a><a href="#bots">Telegram</a><a href="#security">Security</a><a href="#faq">FAQ</a>
   </nav>
   <div class="nav-cta"><a class="btn ghost" href="/app#/login">Login</a><a class="btn" href="/app#/register">Get started</a></div>
   <button class="burger" id="burger" aria-label="Menu" aria-expanded="false"><span></span><span></span><span></span></button>
@@ -70,6 +71,23 @@
   <div class="shots reveal">
     <div class="shot on" id="shot-desk"><img class="tilt" loading="lazy" src="/assets/dashboard-desktop.jpg" width="1200" height="760" alt="Desktop dashboard"></div>
     <div class="shot" id="shot-mob"><img class="tilt phone" loading="lazy" src="/assets/dashboard-mobile.png" width="390" height="800" alt="Mobile dashboard"></div>
+  </div>
+</div></section>
+
+<!-- demo video -->
+<section class="sec" id="demo"><div class="wrap">
+  <div class="sec-head reveal"><span class="eyebrow">See it in action</span><h2>From approval to payout in one view</h2><p>A short walkthrough of the dashboard: balance, listings, instant notifications and a successful withdrawal. Sample data, shown for illustration.</p></div>
+  <div class="video-frame reveal"><video id="demovid" muted loop playsinline preload="metadata" poster="/assets/dashboard-demo-poster.jpg" controls aria-label="Dashboard walkthrough, sample data"><source src="/assets/dashboard-demo.webm" type="video/webm"><source src="/assets/dashboard-demo.mp4" type="video/mp4"></video></div>
+</div></section>
+
+<!-- status animations -->
+<section class="sec alt" id="states"><div class="wrap">
+  <div class="sec-head reveal"><span class="eyebrow">Clear feedback</span><h2>You always know what happened</h2><p>Every action ends with a clear result: success, a reason if something failed, and live progress while it is working.</p></div>
+  <div class="state-grid">
+    <article class="state reveal"><svg viewBox="0 0 52 52" width="72" height="72" aria-hidden="true" class="st ok"><circle cx="26" cy="26" r="24"/><path d="M14 27l8 8 16-17"/></svg><h3>Successful</h3><p>Listing approved, withdrawal paid, gift card delivered.</p></article>
+    <article class="state reveal"><svg viewBox="0 0 52 52" width="72" height="72" aria-hidden="true" class="st bad"><circle cx="26" cy="26" r="24"/><path d="M17 17l18 18M35 17L17 35"/></svg><h3>Failed, with a reason</h3><p>Rejected listings and declined payouts always show why.</p></article>
+    <article class="state reveal"><div class="loader" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><h3>In progress</h3><p>Under review and processing states update live.</p></article>
+    <article class="state reveal"><div class="confetti" aria-hidden="true"><i style="--a:0deg;--d:0.0s"></i><i style="--a:30deg;--d:0.1s"></i><i style="--a:60deg;--d:0.2s"></i><i style="--a:90deg;--d:0.3s"></i><i style="--a:120deg;--d:0.0s"></i><i style="--a:150deg;--d:0.1s"></i><i style="--a:180deg;--d:0.2s"></i><i style="--a:210deg;--d:0.3s"></i><i style="--a:240deg;--d:0.0s"></i><i style="--a:270deg;--d:0.1s"></i><i style="--a:300deg;--d:0.2s"></i><i style="--a:330deg;--d:0.3s"></i></div><h3>Rewards</h3><p>Giveaway wins and milestones are celebrated.</p></article>
   </div>
 </div></section>
 

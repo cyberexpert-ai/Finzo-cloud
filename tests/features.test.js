@@ -54,3 +54,10 @@ test('legal pages: at least 20 templates, text rendering is escaped', () => {
   assert.ok(h.includes('<h2>Title</h2>') && h.includes('Hello Acme &lt;script&gt;') && h.includes('<li>b</li>'));
   assert.ok(!h.includes('<script>'));
 });
+
+test('at least 50 unique legal page templates', () => {
+  const { PAGES } = require('../backend/services/legalPages');
+  const slugs = PAGES.map(p => p.slug);
+  assert.ok(slugs.length >= 50, 'got ' + slugs.length);
+  assert.equal(new Set(slugs).size, slugs.length);
+});

@@ -38,13 +38,25 @@
   }
 
   // ---- reveal on scroll ----
+  const VARIANTS = ['fade-up', 'zoom-in', 'fade-left', 'blur-up', 'fade-right', 'zoom-up', 'rotate-up', 'fade-up']; let vi = 0;
   const reveal = (root = document) => {
     const els = $$('.reveal:not(.in)', root);
     if (!('IntersectionObserver' in window)) { els.forEach((e) => e.classList.add('in')); return; }
-    const io = new IntersectionObserver((en) => en.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    const io = new IntersectionObserver((en) => en.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('in'); if (e.target.dataset.anim !== 'none' && !e.target.classList.contains('state')) e.target.classList.add('a-' + (e.target.dataset.anim || VARIANTS[(vi++) % VARIANTS.length])); io.unobserve(e.target); } }), { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
     els.forEach((e) => io.observe(e));
   };
   reveal();
+
+  // ---- ambient animations from the library ----
+  $$('.hero .btn:not(.ghost)').forEach((b) => b.classList.add('a-glow'));
+  $$('.hero img, .hero .phone').forEach((i) => i.classList.add('a-float'));
+  $$('.eyebrow').forEach((e) => e.classList.add('a-breathe'));
+  $$('.blob').forEach((b, i) => b.classList.add(i % 2 ? 'a-drift' : 'a-float'));
+  $$('.card3, .feat, .step').forEach((c) => c.classList.add('h-lift'));
+
+  // ---- demo video plays only while visible ----
+  const vid = $('#demovid');
+  if (vid && 'IntersectionObserver' in window) new IntersectionObserver((en) => en.forEach((e) => { if (e.isIntersecting) vid.play().catch(() => {}); else vid.pause(); }), { threshold: 0.4 }).observe(vid);
 
   // ---- rotating word ----
   const rot = $('#rot');
