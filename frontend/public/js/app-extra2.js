@@ -78,4 +78,66 @@
     $('#f').onsubmit = async (e) => { e.preventDefault(); try { await api('/profile', { method: 'POST', body: { full_name: val('fullName'), phone: val('phone') } }); S.user.full_name = val('fullName'); window.flash('success', 'Profile saved'); route(); } catch (x) { $('#err').textContent = x.message; } };
     $('#pf').onsubmit = async (e) => { e.preventDefault(); const f = $('#pph').files[0]; if (!f) { $('#perr').textContent = 'Choose a photo'; return; } const fd = new FormData(); fd.append('photo', f); try { await api('/profile/avatar', { method: 'POST', body: fd }); window.flash('success', 'Photo updated'); route(); } catch (x) { $('#perr').textContent = x.message; } };
   };
+
+  // ---- release 1.4: gift card withdrawal + IFSC check ----
+  { const fin = MENU.find((g) => g[0] === 'FINANCE'); if (fin && !fin[1].some((m) => m[0] === 'giftwd')) fin[1].splice(2, 0, ['giftwd', 'Gift Card Withdrawal', 'wallet']); }
+  const GW_STATUS = { pending: 'Pending', processing: 'Processing', completed: 'Completed', rejected: 'Rejected', refunded: 'Refunded' };
+  P.giftwd = async () => {
+    const [o, list] = await Promise.all([api('/giftwd/options'), api('/giftwd')]);
+    const brands = [...new Set(o.products.map((p) => p.brand))];
+    const feeTxt = `${o.fee_flat ? money(o.fee_flat) : ''}${o.fee_flat && o.fee_percent ? ' + ' : ''}${o.fee_percent ? `${o.fee_percent}%` : ''}` || 'none';
+    const form = !o.enabled ? '<div class="card"><h2>Gift card withdrawal</h2><p>Gift card withdrawal is not available right now.</p></div>'
+      : !o.products.length ? `<div class="card"><h2>Gift card withdrawal</h2><p>No gift cards are available between ${money(o.min)} and ${money(o.max)} at the moment. Please check again later.</p></div>`
+      : `<div class="card"><h2>Withdraw as a gift card</h2><p>Available ${money(o.balance)} · Min ${money(o.min)} · Max ${money(o.max)} · Processing fee ${esc(feeTxt)} · Processing: ${o.mode === 'automatic' ? 'automatic' : 'reviewed by our team'}</p>
+        <label>Brand</label><select id="gwb">${brands.map((b) => `<option>${esc(b)}</option>`).join('')}</select>
+        <label>Gift card</label><select id="gwp"></select>
+        <label>Quantity</label><input id="gwq" type="number" min="1" value="1">
+        <div id="gwbrk" class="card"></div><div id="err" class="err"></div><button id="gwgo">Confirm withdrawal</button></div>`;
+    const hist = tbl(['Order ID', 'Gift card', 'Qty', 'Value', 'Fee', 'Status', 'Date', 'Details'], list.map((w) => `<tr><td><span class="mono">${esc(w.code)}</span></td><td>${esc(w.card_name)}</td><td>${w.quantity}</td><td>${money(w.value)}</td><td>${money(w.fee)}</td><td>${badge(w.status)}${w.rejection_reason ? `<br><small>${esc(w.rejection_reason)}</small>` : ''}</td><td>${dt(w.created_at)}</td><td>${w.items ? `<button class="sec gwv" data-c="${esc(w.code)}">View code</button>` : '-'}</td></tr>`));
+    P.giftwd._o = o; P.giftwd._list = list;
+    return `<h1>Gift Card Withdrawal</h1>${form}<h2>My gift card withdrawals</h2>${hist}`;
+  };
+  P.giftwd.bind = () => {
+    const o = P.giftwd._o; const list = P.giftwd._list;
+    document.querySelectorAll('.gwv').forEach((b) => { b.onclick = () => {
+      const w = list.find((x) => x.code === b.dataset.c); if (!w || !w.items) return;
+      $('#root').insertAdjacentHTML('beforeend', `<div class="modal" id="gwm"><div class="card"><h2>${esc(w.card_name)}</h2><p><small>Only you can see this. Do not share it with anyone.</small></p>${w.items.map((i) => `<div class="kv"><span>Code</span><b class="mono">${esc(i.code)}</b></div>${i.pin ? `<div class="kv"><span>PIN</span><b class="mono">${esc(i.pin)}</b></div>` : ''}`).join('')}<button class="sec" id="gwc">Close</button></div></div>`);
+      $('#gwc').onclick = () => $('#gwm').remove();
+    }; });
+    if (!o.enabled || !o.products.length) return;
+    const idem = crypto.randomUUID();
+    const prod = () => o.products.find((p) => p.id === val('gwp'));
+    const fillProducts = () => { $('#gwp').innerHTML = o.products.filter((p) => p.brand === val('gwb')).map((p) => `<option value="${esc(p.id)}">${esc(p.name)} - ${money(p.value)}</option>`).join(''); calc(); };
+    const calc = () => {
+      const p = prod(); const q = Math.max(1, parseInt(val('gwq'), 10) || 1); if (!p) return;
+      const value = Math.round(p.value * q * 100) / 100; const fee = Math.round((o.fee_flat + value * o.fee_percent / 100) * 100) / 100; const total = Math.round((value + fee) * 100) / 100;
+      $('#gwbrk').innerHTML = `<div class="kv"><span>Gift card value</span><span>${money(value)}</span></div><div class="kv"><span>Processing fee</span><span>${money(fee)}</span></div><div class="kv"><b>Deducted from your balance</b><b>${money(total)}</b></div>${value < o.min ? `<p class="err">Minimum is ${money(o.min)}</p>` : value > o.max ? `<p class="err">Maximum is ${money(o.max)}</p>` : total > o.balance ? '<p class="err">Insufficient available balance</p>' : ''}`;
+    };
+    $('#gwb').onchange = fillProducts; $('#gwp').onchange = calc; $('#gwq').oninput = calc; fillProducts();
+    $('#gwgo').onclick = async (e) => {
+      e.target.disabled = true; $('#err').textContent = '';
+      try { await api('/giftwd', { method: 'POST', idem, body: { productId: val('gwp'), quantity: parseInt(val('gwq'), 10) || 1 } }); if (window.flash) window.flash('success', 'Request submitted'); route(); }
+      catch (x) { e.target.disabled = false; if (window.flash) window.flash('error', 'Not submitted'); $('#err').textContent = x.message; }
+    };
+  };
+
+  { const _pb = P.payout && P.payout.bind;
+    if (P.payout) P.payout.bind = async function () {
+      if (_pb) await _pb.apply(this, arguments);
+      const f = document.getElementById('ifsc'); if (!f || document.getElementById('ifscv')) return;
+      f.insertAdjacentHTML('afterend', '<div class="row"><button type="button" class="sec" id="ifscv">Check IFSC</button></div><div id="ifscres"></div>');
+      f.addEventListener('input', () => { f.value = f.value.toUpperCase().replace(/\s/g, ''); });
+      document.getElementById('ifscv').onclick = async () => {
+        const box = document.getElementById('ifscres'); const code = f.value.trim().toUpperCase();
+        if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(code)) { box.innerHTML = '<p class="err">Invalid IFSC format. It has 11 characters: 4 letters, 0, then 6 letters or digits.</p>'; return; }
+        box.innerHTML = '<p>Checking...</p>';
+        try {
+          const r = await api('/ifsc/' + encodeURIComponent(code));
+          const row = (l, v) => (v ? `<div class="kv"><span>${l}</span><span>${esc(v)}</span></div>` : '');
+          box.innerHTML = `<div class="card">${row('Bank', r.bank)}${row('Branch', r.branch)}${row('IFSC', r.ifsc)}${row('Address', r.address)}${row('City', r.city)}${row('District', r.district)}${row('State', r.state)}${row('MICR', r.micr)}</div>`;
+          const bn = document.getElementById('bankName'); if (bn && !bn.value && r.bank) bn.value = r.bank;
+        } catch (x) { box.innerHTML = `<p class="err">${esc(x.message)}</p>`; }
+      };
+    };
+  }
 })();

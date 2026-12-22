@@ -59,8 +59,8 @@ async function saveBankAccount(userId, { method, holderName, accountNumber, bank
   if (method === 'bank') {
     if (!holderName || !bankName || !/^\d{6,20}$/.test(accountNumber || '') || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test((ifsc || '').toUpperCase())) throw new AppError('Invalid bank details');
     const ic = await require('./ifsc').lookup(ifsc);
-    if (!ic.valid) throw new AppError(ic.reason || 'Invalid IFSC');
-    verifiedName = ic.checked ? [ic.bank, ic.branch].filter(Boolean).join(' - ') : null; verifyStatus = ic.checked ? 'ifsc_verified' : 'format_only';
+    if (ic.status === 'invalid') throw new AppError(ic.message || 'Invalid IFSC');
+    verifiedName = ic.status === 'ok' ? [ic.bank, ic.branch].filter(Boolean).join(' - ') : null; verifyStatus = ic.status === 'ok' ? 'ifsc_verified' : 'format_only';
     details = { bankName, accountNumber, ifsc: ifsc.toUpperCase() };
     masked = `${bankName} ${maskAccount(accountNumber)}`;
   } else if (method === 'upi') {

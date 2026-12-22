@@ -82,8 +82,7 @@
 
   // ---- year + cookie notice ----
   const yr = $('#yr'); if (yr) yr.textContent = String(new Date().getFullYear());
-  const ck = $('#cookie');
-  if (ck) { if (ls.get('cookie_ok') === '1') ck.hidden = true; $('#cookie-ok')?.addEventListener('click', () => { ls.set('cookie_ok', '1'); ck.hidden = true; }); }
+  // cookie notice: see /js/cookie-consent.js
 
   // ---- counters ----
   const fmt = (n, money) => (money ? 'Rs ' : '') + Number(n).toLocaleString('en-IN');

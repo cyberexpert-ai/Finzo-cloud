@@ -25,7 +25,7 @@ router.get('/app', wrap(async (_req, res) => { res.set('Cache-Control', 'no-cach
 const shell = (title, inner, b) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escHtml(title)} · ${escHtml(b.name)}</title><link rel="icon" href="${escHtml(b.favicon)}"><link rel="stylesheet" href="/css/landing.css"><link rel="stylesheet" href="/css/legal.css"></head>
 <body class="legal"><header class="lg-top"><a class="lg-brand" href="/"><img src="${escHtml(b.logo)}" width="28" height="28" alt="">${escHtml(b.name)}</a><nav><a href="/legal">All policies</a><a href="/app#/login" class="lg-btn">Login</a></nav></header>
-<main class="lg-main">${inner}</main><footer class="lg-foot">© ${new Date().getFullYear()} ${escHtml(b.name)} · <a href="/">Home</a> · <a href="/legal">Legal</a></footer></body></html>`;
+<main class="lg-main">${inner}</main><footer class="lg-foot">© ${new Date().getFullYear()} ${escHtml(b.name)} · <a href="/">Home</a> · <a href="/legal">Legal</a></footer><script src="/js/cookie-consent.js"></script></body></html>`;
 
 router.get('/legal', wrap(async (_req, res) => {
   const b = await brand.get();
@@ -50,7 +50,7 @@ const seoShell = (p, inner, b, canonical) => {
 ${canonical ? `<link rel="canonical" href="${escHtml(canonical)}">` : ''}<meta property="og:type" content="article"><meta property="og:title" content="${escHtml(title)}"><meta property="og:description" content="${escHtml(desc)}"><meta property="og:image" content="${escHtml(ogImg)}"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="${escHtml(b.favicon)}"><link rel="stylesheet" href="/css/landing.css"><link rel="stylesheet" href="/css/legal.css"></head>
 <body class="legal"><header class="lg-top"><a class="lg-brand" href="/"><img src="${escHtml(b.logo)}" width="28" height="28" alt="">${escHtml(b.name)}</a><nav><a href="/blog">Blog</a><a href="/winners">Winners</a><a href="/app#/login" class="lg-btn">Login</a></nav></header>
-<main class="lg-main">${inner}</main><footer class="lg-foot">&copy; ${new Date().getFullYear()} ${escHtml(b.name)} &middot; <a href="/">Home</a> &middot; <a href="/blog">Blog</a> &middot; <a href="/legal">Legal</a></footer></body></html>`;
+<main class="lg-main">${inner}</main><footer class="lg-foot">&copy; ${new Date().getFullYear()} ${escHtml(b.name)} &middot; <a href="/">Home</a> &middot; <a href="/blog">Blog</a> &middot; <a href="/legal">Legal</a></footer><script src="/js/cookie-consent.js"></script></body></html>`;
 };
 router.get('/blog', wrap(async (_req, res) => {
   const b = await brand.get();
