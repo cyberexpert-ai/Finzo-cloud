@@ -16,7 +16,7 @@
   function accepted() { var v = read(); if (!v) { try { if (localStorage.getItem('cookie_ok') === '1') { write('accepted:legacy'); return true; } } catch (e) { /* ignore */ } } return Boolean(v); }
   function show() {
     if (document.getElementById('cookie') || accepted()) return;
-    var el = document.createElement('div'); el.id = 'cookie'; el.className = 'cookie'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Cookie notice');
+    var el = document.createElement('div'); el.id = 'cookie'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Cookie notice');
     el.innerHTML = '<p>We use only essential cookies to keep you signed in and secure. <a href="/legal/cookies">Learn more</a></p><button type="button" class="btn sm" id="cookie-ok">Got it</button>';
     el.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;max-width:560px;margin:0 auto;background:#0b1220;color:#e5e7eb;border-radius:16px;padding:14px 18px;display:flex;gap:14px;align-items:center;justify-content:space-between;z-index:2147483000;box-shadow:0 10px 30px rgba(0,0,0,.35);font:14px/1.4 system-ui,sans-serif;flex-wrap:wrap';
     el.querySelector('p').style.cssText = 'margin:0;flex:1 1 220px'; el.querySelector('a').style.color = '#6ee7b7';

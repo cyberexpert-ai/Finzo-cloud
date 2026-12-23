@@ -82,3 +82,15 @@ html{overflow-x:hidden}img{max-width:100%}.illus,.phone-img{max-width:min(480px,
 .confetti{position:relative;width:72px;height:72px}.confetti i{position:absolute;left:50%;top:50%;width:8px;height:14px;border-radius:2px;background:#22c55e;transform:rotate(var(--a)) translateY(-8px);animation:burst2 1.8s var(--d) ease-out infinite}.confetti i:nth-child(3n){background:#f59e0b}.confetti i:nth-child(3n+1){background:#3b82f6}
 @keyframes burst2{0%{opacity:1;transform:rotate(var(--a)) translateY(-8px)}100%{opacity:0;transform:rotate(var(--a)) translateY(-44px)}}
 @media(max-width:900px){.state-grid{grid-template-columns:1fr 1fr}}@media(max-width:520px){.state-grid{grid-template-columns:1fr}}
+/* separate pages: header, page hero */
+.nav-links a.on{background:var(--alt);color:#0b1220;font-weight:700}
+.nav-links{align-items:center}
+.more{position:relative}.more-btn{display:flex;gap:6px;align-items:center;background:none;border:0;padding:8px 12px;border-radius:10px;font:inherit;font-size:.92rem;color:#374151;font-weight:500;cursor:pointer}
+.more-btn:hover,.more:focus-within .more-btn,.more.on .more-btn{background:var(--alt)}
+.more-menu{display:none;position:absolute;top:100%;left:50%;transform:translateX(-50%);min-width:190px;background:#fff;border:1px solid #0000001a;border-radius:14px;padding:8px;box-shadow:0 18px 40px #0002}
+.more:hover .more-menu,.more:focus-within .more-menu{display:block}
+.more-menu a{display:block;white-space:nowrap}
+.page-hero{padding:72px 0 8px;background:linear-gradient(180deg,var(--alt),transparent)}.page-hero h1{font-size:clamp(2rem,4.6vw,3.4rem);margin:10px 0}.page-hero .lead{max-width:640px;margin:0 auto}
+@media(max-width:940px){.more-btn{display:none}.more-menu{display:block;position:static;transform:none;border:0;box-shadow:none;padding:0;min-width:0}.nav-links{overflow:auto;max-height:calc(100vh - 70px)}.page-hero{padding-top:44px}}
+@media(max-width:940px){.nav{gap:10px}.nav-cta{display:flex!important;margin-left:auto;gap:6px}.nav-cta .btn{padding:7px 12px;font-size:.82rem;border-radius:10px}.burger{margin-left:0}}
+@media(max-width:380px){.nav .brand{font-size:.9rem}.nav-cta .btn{padding:6px 9px;font-size:.78rem}}

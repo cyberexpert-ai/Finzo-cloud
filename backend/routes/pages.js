@@ -12,6 +12,8 @@ const proofs = require('../services/proofs');
 
 const PUB = path.join(__dirname, '..', '..', 'frontend', 'public');
 const read = (f) => fs.readFileSync(path.join(PUB, f), 'utf8');
+const PAGES_DIR = path.join(__dirname, '..', '..', 'frontend', 'pages');
+const SITE_PAGES = { '/': 'home', '/how-it-works': 'how-it-works', '/pricing': 'pricing', '/features': 'features', '/telegram': 'telegram', '/security': 'security', '/faq': 'faq', '/contact': 'contact' };
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 async function inject(html) {
@@ -19,7 +21,12 @@ async function inject(html) {
   return brand.apply(html, b.name).replace(/\{\{LOGO\}\}/g, b.logo).replace(/\{\{FAVICON\}\}/g, b.favicon).replace(/\{\{NAME\}\}/g, escHtml(b.name)).replace(/\{\{OG\}\}/g, b.ogImage);
 }
 
-router.get('/', wrap(async (_req, res) => { res.set('Cache-Control', 'no-cache').type('html').send(await inject(read('landing.html'))); }));
+for (const [route, file] of Object.entries(SITE_PAGES)) {
+  router.get(route, wrap(async (_req, res) => {
+    const html = fs.readFileSync(path.join(PAGES_DIR, `${file}.html`), 'utf8').replace(/\{\{SITEURL\}\}/g, base());
+    res.set('Cache-Control', 'no-cache').type('html').send(await inject(html));
+  }));
+}
 router.get('/app', wrap(async (_req, res) => { res.set('Cache-Control', 'no-cache').type('html').send(await inject(read('index.html'))); }));
 
 const shell = (title, inner, b) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -83,7 +90,7 @@ router.get('/winner-photo/:code', wrap(async (req, res) => {
 }));
 
 router.get('/sitemap.xml', wrap(async (_req, res) => {
-  const u = base(); const urls = [['/', 1.0], ['/blog', 0.8], ['/winners', 0.5], ['/legal', 0.4]];
+  const u = base(); const urls = [['/', 1.0], ['/how-it-works', 0.9], ['/pricing', 0.9], ['/features', 0.9], ['/telegram', 0.7], ['/security', 0.7], ['/faq', 0.7], ['/contact', 0.6], ['/blog', 0.8], ['/winners', 0.5], ['/legal', 0.4]];
   (await db.query(`SELECT slug FROM legal_pages WHERE published`)).rows.forEach((r) => urls.push([`/legal/${r.slug}`, 0.3]));
   (await db.query(`SELECT kind,slug,updated_at FROM cms_pages WHERE status='published'`)).rows.forEach((r) => urls.push([`/${r.kind === 'blog' ? 'blog' : 'p'}/${r.slug}`, 0.7, r.updated_at]));
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map(([p, pr, d]) => `<url><loc>${escHtml(u + p)}</loc>${d ? `<lastmod>${new Date(d).toISOString()}</lastmod>` : ''}<priority>${pr}</priority></url>`).join('')}</urlset>`);

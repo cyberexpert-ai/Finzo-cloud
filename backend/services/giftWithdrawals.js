@@ -80,49 +80,99 @@ async function request(userId, productId, qty, idempotencyKey) {
   return publicRow((await db.query('SELECT * FROM gift_withdrawals WHERE id=$1', [row.id])).rows[0], false);
 }
 
-/** Pull {code, pin} items out of a provider response and validate them strictly. */
-function parseItems(cfgRow, json, quantity) {
-  const map = (cfgRow.config || {}).map || {};
-  const okField = map.success; // optional: admin names the boolean field that confirms success
-  if (okField) { const v = providers.getPath(json, okField); if (!(v === true || v === 'true' || v === 1 || v === 'success' || v === 'SUCCESS')) throw new providers.ProviderError('Provider did not confirm success', { status: 200 }); }
+const refFor = (w) => (w.ref_seq ? `${w.withdrawal_code}${w.ref_seq}` : w.withdrawal_code);
+const inList = (csv, v) => String(csv || '').split(',').map((x) => x.trim()).filter(Boolean).includes(v);
+
+/** Read a provider answer. Returns {state:'success'|'pending', items, ref}; throws ProviderError for a terminal failure or an unusable answer. */
+function evaluate(cfgRow, json, quantity) {
+  const c = cfgRow.config || {}; const map = c.map || {}; const st = c.status || {};
+  const ref = providers.getPath(json, map.ref || 'reference');
+  const refOut = ref ? String(ref).slice(0, 120) : null;
+  if (map.status && (st.success || st.pending || st.failed)) {
+    const v = String(providers.getPath(json, map.status) ?? '').toUpperCase();
+    if (inList(st.pending, v)) return { state: 'pending', items: null, ref: refOut };
+    if (inList(st.failed, v)) { const e = new providers.ProviderError(`Provider order ${v.toLowerCase()}`, { status: 200 }); e.terminal = true; throw e; }
+    if (!inList(st.success, v)) throw new providers.ProviderError(`Unrecognised provider status "${v.slice(0, 30)}"`, { status: 200 });
+  } else if (map.success) {
+    const v = providers.getPath(json, map.success);
+    if (!(v === true || v === 'true' || v === 1 || v === 'success' || v === 'SUCCESS')) throw new providers.ProviderError('Provider did not confirm success', { status: 200 });
+  }
   const raw = providers.getPath(json, map.codes || 'codes');
   if (!Array.isArray(raw) || raw.length !== quantity) throw new providers.ProviderError('Provider response did not contain the expected gift card codes', { status: 200 });
-  const items = raw.map((x) => (x && typeof x === 'object' ? { code: String(x.code ?? x.number ?? '').trim(), pin: String(x.pin ?? '').trim() } : { code: String(x ?? '').trim(), pin: '' }));
+  const cf = map.code_field || 'code'; const pf = map.pin_field || 'pin';
+  const items = raw.map((x) => (x && typeof x === 'object' ? { code: String(x[cf] ?? x.code ?? x.number ?? '').trim(), pin: String(x[pf] ?? '').trim() } : { code: String(x ?? '').trim(), pin: '' }));
   if (items.some((i) => !i.code || i.code.length > 200 || i.pin.length > 100)) throw new providers.ProviderError('Provider returned an invalid gift card code', { status: 200 });
-  const ref = providers.getPath(json, map.ref || 'reference');
-  return { items, ref: ref ? String(ref).slice(0, 120) : null };
+  return { state: 'success', items, ref: refOut };
 }
+const parseItems = (cfgRow, json, quantity) => { const r = evaluate(cfgRow, json, quantity); if (r.state !== 'success') throw new providers.ProviderError('Provider order is still processing', { status: 200 }); return r; };
 
-/** Call the provider once for this request. Safe to call again for failed/unknown attempts: the reference (withdrawal code) is the idempotency key. */
+/** Call the provider once for this request. The reference (Order ID) is the idempotency key, so a retry after a timeout cannot issue a second card on a provider that honours it. */
 async function attemptProvider(id, adminId) {
   const claimed = (await db.query(
     `UPDATE gift_withdrawals SET provider_state='inflight', attempts=attempts+1, status='processing', processed_by=COALESCE($2,processed_by), updated_at=now()
      WHERE id=$1 AND status IN ('pending','processing') AND (provider_state IS NULL OR provider_state IN ('failed','unknown')) AND provider_id IS NOT NULL RETURNING *`, [id, adminId])).rows[0];
   if (!claimed) throw new AppError('This request cannot be sent to the provider now', 409);
   const prov = await providers.gcGet(claimed.provider_id);
-  const sku = claimed.gift_card_id ? (await db.query('SELECT provider_sku FROM gift_cards WHERE id=$1', [claimed.gift_card_id])).rows[0]?.provider_sku : null;
-  let parsed;
+  const sku = claimed.gift_card_id ? (await db.query('SELECT provider_sku, brand FROM gift_cards WHERE id=$1', [claimed.gift_card_id])).rows[0] : null;
+  let res;
   try {
     if (!prov || !prov.enabled) throw new providers.ProviderError('Provider is disabled');
-    const json = await providers.requestJson(prov, 'purchase', { sku, quantity: claimed.quantity, reference: claimed.withdrawal_code },
-      { kind: 'giftcard', providerId: prov.id, reference: claimed.withdrawal_code, withdrawalId: claimed.id });
-    parsed = parseItems(prov, json, claimed.quantity);
-  } catch (e) {
-    const unknown = e.outcome === 'timeout';
-    await db.query(`UPDATE gift_withdrawals SET provider_state=$2, error=$3, status=$4, updated_at=now() WHERE id=$1 AND status='processing'`,
-      [claimed.id, unknown ? 'unknown' : 'failed', String(e.message).slice(0, 300), unknown ? 'processing' : 'pending']);
-    throw new AppError(unknown ? 'The provider did not answer in time. Check with the provider before retrying.' : `Provider error: ${e.message}`, 502);
+    const vars = { sku: sku?.provider_sku || '', brand: sku?.brand || '', quantity: claimed.quantity, unit_value: Number(claimed.unit_value), amount: Number(claimed.value), reference: refFor(claimed), request_id: require('crypto').randomUUID() };
+    const body = prov.config.body_template ? providers.renderTemplate(prov.config.body_template, vars) : { sku: vars.sku, quantity: vars.quantity, reference: vars.reference };
+    const json = await providers.requestJson(prov, 'purchase', body, { kind: 'giftcard', providerId: prov.id, reference: vars.reference, withdrawalId: claimed.id });
+    res = evaluate(prov, json, claimed.quantity);
+  } catch (e) { await markFailure(claimed, e); throw failureError(e); }
+  return settle(claimed, res, adminId);
+}
+
+async function markFailure(w, e) {
+  const unknown = e.outcome === 'timeout';
+  await db.query(`UPDATE gift_withdrawals SET provider_state=$2, error=$3, status=$4, ref_seq=ref_seq+$5, updated_at=now() WHERE id=$1 AND status='processing'`,
+    [w.id, unknown ? 'unknown' : 'failed', String(e.message).slice(0, 300), unknown ? 'processing' : 'pending', e.terminal ? 1 : 0]);
+}
+const failureError = (e) => new AppError(e.outcome === 'timeout' ? 'The provider did not answer in time. Check with the provider before retrying.' : `Provider error: ${e.message}`, 502);
+
+async function settle(w, res, adminId) {
+  if (res.state === 'pending') {
+    await db.query(`UPDATE gift_withdrawals SET provider_state='pending_provider', provider_ref=COALESCE($2,provider_ref), error=NULL, status='processing', updated_at=now() WHERE id=$1`, [w.id, res.ref]);
+    return (await db.query('SELECT * FROM gift_withdrawals WHERE id=$1', [w.id])).rows[0];
   }
-  return complete(claimed.id, parsed.items, { adminId, ref: parsed.ref, state: 'ok' });
+  return complete(w.id, res.items, { adminId, ref: res.ref, state: 'ok' });
+}
+
+/** Ask the provider for the state of an order it accepted earlier (GET status path). Never creates a new order. */
+async function pollProvider(id, adminId) {
+  const w = (await db.query(`UPDATE gift_withdrawals SET provider_state='inflight', updated_at=now() WHERE id=$1 AND status='processing' AND provider_state='pending_provider' AND provider_id IS NOT NULL RETURNING *`, [id])).rows[0];
+  if (!w) throw new AppError('This request is not waiting for the provider', 409);
+  const back = (msg) => db.query(`UPDATE gift_withdrawals SET provider_state='pending_provider', error=$2, updated_at=now() WHERE id=$1 AND provider_state='inflight'`, [id, msg ? String(msg).slice(0, 300) : null]);
+  const prov = await providers.gcGet(w.provider_id); let res;
+  try {
+    if (!prov || !prov.enabled) throw new providers.ProviderError('Provider is disabled');
+    const json = await providers.requestJson(prov, 'status', null, { kind: 'giftcard', providerId: prov.id, reference: refFor(w), withdrawalId: w.id, method: 'GET', vars: { reference: refFor(w), id: w.provider_ref || '' } });
+    res = evaluate(prov, json, w.quantity);
+  } catch (e) {
+    if (e.terminal) { await db.query(`UPDATE gift_withdrawals SET provider_state='failed', status='pending', ref_seq=ref_seq+1, error=$2, updated_at=now() WHERE id=$1`, [id, e.message]); throw failureError(e); }
+    await back(e.message); throw failureError(e);
+  }
+  if (res.state === 'pending') { await back(null); return (await db.query('SELECT * FROM gift_withdrawals WHERE id=$1', [id])).rows[0]; }
+  return complete(id, res.items, { adminId, ref: res.ref, state: 'ok' });
+}
+
+/** Background check, called every couple of minutes by the server. */
+async function pollAllPending() {
+  const rows = (await db.query(`SELECT id FROM gift_withdrawals WHERE status='processing' AND provider_state='pending_provider' AND updated_at < now() - interval '60 seconds' ORDER BY updated_at LIMIT 20`)).rows;
+  for (const r of rows) { try { await pollProvider(r.id, null); } catch { /* recorded on the row */ } }
+  return rows.length;
 }
 
 /** Mark completed. Used by manual entry and by confirmed provider success. Exactly once. */
-async function complete(id, items, { adminId = null, ref = null, state = null } = {}) {
+async function complete(id, items, { adminId = null, ref = null, state = null, force = false } = {}) {
   return db.tx(async (c) => {
     const w = (await c.query('SELECT * FROM gift_withdrawals WHERE id=$1 FOR UPDATE', [id])).rows[0];
     if (!w) throw new AppError('Request not found', 404);
     if (!['pending', 'processing'].includes(w.status)) throw new AppError(`Request is already ${w.status}`, 409);
     if (w.provider_state === 'inflight' && state !== 'ok') throw new AppError('A provider call is in progress for this request', 409);
+    if (w.provider_state === 'pending_provider' && state !== 'ok' && !force) throw new AppError('The provider is still processing this order. Check its status instead of entering a code by hand.', 409);
     if (!Array.isArray(items) || items.length !== w.quantity) throw new AppError(`Expected ${w.quantity} gift card code(s)`);
     await wallet.lockWallet(c, w.user_id);
     await c.query(`UPDATE gift_withdrawals SET status='completed', provider_state=COALESCE($5,provider_state), codes_encrypted=$2, provider_ref=COALESCE($3,provider_ref), error=NULL, processed_by=COALESCE($4,processed_by), completed_at=now(), updated_at=now() WHERE id=$1`,
@@ -135,13 +185,14 @@ async function complete(id, items, { adminId = null, ref = null, state = null } 
 }
 
 /** Release the reserved balance exactly once. finalStatus: 'rejected' | 'refunded'. */
-async function release(id, finalStatus, { adminId, reason }) {
+async function release(id, finalStatus, { adminId, reason, force = false }) {
   if (!reason || !String(reason).trim()) throw new AppError('A reason is required');
   return db.tx(async (c) => {
     const w = (await c.query('SELECT * FROM gift_withdrawals WHERE id=$1 FOR UPDATE', [id])).rows[0];
     if (!w) throw new AppError('Request not found', 404);
     if (!['pending', 'processing'].includes(w.status)) throw new AppError(`Request is already ${w.status}`, 409);
     if (w.provider_state === 'inflight') throw new AppError('A provider call is in progress for this request', 409);
+    if (w.provider_state === 'pending_provider' && !force) throw new AppError('The provider accepted this order and is still processing it. Check its status first; only force a refund if the provider confirms it failed.', 409);
     await wallet.lockWallet(c, w.user_id);
     await c.query(`UPDATE gift_withdrawals SET status=$2, rejection_reason=$3, processed_by=$4, updated_at=now() WHERE id=$1`, [w.id, finalStatus, String(reason).slice(0, 300), adminId]);
     await c.query('UPDATE wallets SET hold=hold-$2, available=available+$2, updated_at=now() WHERE user_id=$1', [w.user_id, w.total]);
@@ -153,16 +204,17 @@ async function release(id, finalStatus, { adminId, reason }) {
 }
 
 /** Admin actions: processing | complete (manual codes) | provider (send to provider / retry) | reject | refund */
-async function adminAction(id, action, { adminId, reason, codes }) {
+async function adminAction(id, action, { adminId, reason, codes, force = false }) {
   if (action === 'processing') {
     const r = await db.query(`UPDATE gift_withdrawals SET status='processing', processed_by=$2, updated_at=now() WHERE id=$1 AND status='pending' RETURNING *`, [id, adminId]);
     if (!r.rowCount) throw new AppError('Only pending requests can be set to processing', 409);
     return r.rows[0];
   }
-  if (action === 'complete') return complete(id, parseManual(codes), { adminId });
+  if (action === 'complete') return complete(id, parseManual(codes), { adminId, force });
   if (action === 'provider') return attemptProvider(id, adminId);
-  if (action === 'reject') return release(id, 'rejected', { adminId, reason });
-  if (action === 'refund') return release(id, 'refunded', { adminId, reason });
+  if (action === 'provider_status') return pollProvider(id, adminId);
+  if (action === 'reject') return release(id, 'rejected', { adminId, reason, force });
+  if (action === 'refund') return release(id, 'refunded', { adminId, reason, force });
   throw new AppError('Unknown action');
 }
 /** codes: array of {code,pin} or text lines "CODE" / "CODE|PIN". */
@@ -188,4 +240,4 @@ async function listForAdmin(status) {
   return rows.map((g) => ({ ...publicRow(g, false), email: g.email, provider_name: g.provider_name, provider_state: g.provider_state, attempts: g.attempts, error: g.error, provider_ref: g.provider_ref }));
 }
 
-module.exports = { getSettings, saveSettings, options, quote, request, adminAction, listForUser, listForAdmin, attemptProvider, complete, release, parseItems, parseManual, feeOf };
+module.exports = { getSettings, saveSettings, options, quote, request, adminAction, listForUser, listForAdmin, attemptProvider, pollProvider, pollAllPending, evaluate, complete, release, parseItems, parseManual, feeOf };

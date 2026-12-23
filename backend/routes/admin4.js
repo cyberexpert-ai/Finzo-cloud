@@ -12,6 +12,19 @@ const bool = (v) => v === true || v === 'true' || v === '1' || v === 1 || v === 
 const UUID = /^[0-9a-f-]{36}$/i;
 const checkId = (id) => { if (!UUID.test(String(id))) throw new AppError('Invalid id', 400); return id; };
 
+router.get('/dashboard2', requireAdmin('read'), wrap(async (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(await require('../services/dashboards').forAdmin()); }));
+
+router.get('/search', requireAdmin('read'), wrap(async (req, res) => {
+  const term = String(req.query.q || '').trim().slice(0, 60); if (term.length < 3) return res.json([]);
+  const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`; const out = [];
+  const add = (rows, type, link, label) => rows.forEach((r) => out.push({ type, label: label(r), link: link(r) }));
+  add((await db.query(`SELECT id, full_name, email FROM users WHERE email ILIKE $1 OR full_name ILIKE $1 LIMIT 5`, [like])).rows, 'User', () => 'users', (r) => `${r.full_name} - ${r.email}`);
+  add((await db.query(`SELECT listing_code, service_name, status FROM listings WHERE listing_code ILIKE $1 OR service_name ILIKE $1 LIMIT 5`, [like])).rows, 'Listing', () => 'listings', (r) => `${r.listing_code} - ${r.service_name} (${r.status})`);
+  add((await db.query(`SELECT withdrawal_code, amount, status FROM withdrawals WHERE withdrawal_code ILIKE $1 LIMIT 5`, [like])).rows, 'Withdrawal', () => 'withdrawals', (r) => `${r.withdrawal_code} - ${r.amount} (${r.status})`);
+  add((await db.query(`SELECT withdrawal_code, total, status FROM gift_withdrawals WHERE withdrawal_code ILIKE $1 LIMIT 5`, [like])).rows, 'Gift card withdrawal', () => 'giftwd', (r) => `${r.withdrawal_code} - ${r.total} (${r.status})`);
+  res.json(out);
+}));
+
 // ---- settings ----
 router.get('/giftwd/settings', requireAdmin('*'), wrap(async (_req, res) => res.json(await gw.getSettings())));
 router.put('/giftwd/settings', requireAdmin('*'), wrap(async (req, res) => {
@@ -38,11 +51,12 @@ router.get('/giftwd', requireAdmin('wallet'), wrap(async (req, res) => { res.set
 router.post('/giftwd/:id/:action', requireAdmin('wallet'), wrap(async (req, res) => {
   checkId(req.params.id); const b = req.body || {};
   await audit(req, `giftwd_${req.params.action}`, 'gift_withdrawal', req.params.id, { reason: b.reason ? String(b.reason).slice(0, 200) : undefined }); // never logs codes or PINs
-  const out = await gw.adminAction(req.params.id, req.params.action, { adminId: req.admin.id, reason: b.reason, codes: b.codes });
+  const out = await gw.adminAction(req.params.id, req.params.action, { adminId: req.admin.id, reason: b.reason, codes: b.codes, force: bool(b.force) });
   res.set('Cache-Control', 'no-store'); res.json({ ok: true, status: out.status });
 }));
 
 // ---- gift card providers (multiple) ----
+router.get('/gc-presets', requireAdmin('*'), (_req, res) => res.json(require('../services/giftProviderPresets').PRESETS));
 router.get('/gc-providers', requireAdmin('*'), wrap(async (_req, res) => res.json(await providers.gcList())));
 router.post('/gc-providers', requireAdmin('*'), wrap(async (req, res) => {
   const b = req.body || {}; let out;

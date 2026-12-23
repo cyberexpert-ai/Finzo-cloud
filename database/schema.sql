@@ -654,3 +654,8 @@ CREATE INDEX IF NOT EXISTS provider_transactions_created ON provider_transaction
 
 ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
 ALTER TABLE transactions ADD CONSTRAINT transactions_type_check CHECK (type IN ('listing_payment','referral_reward','withdrawal_hold','withdrawal_release','withdrawal_paid','admin_credit','admin_debit','fee','giftcard_purchase','giftcard_refund','giftwd_hold','giftwd_release','giftwd_paid'));
+
+-- Release 1.5: asynchronous provider orders (PROCESSING -> poll) and a new reference after a terminal provider failure.
+ALTER TABLE gift_withdrawals ADD COLUMN IF NOT EXISTS ref_seq integer NOT NULL DEFAULT 0;
+ALTER TABLE gift_withdrawals DROP CONSTRAINT IF EXISTS gift_withdrawals_provider_state_check;
+ALTER TABLE gift_withdrawals ADD CONSTRAINT gift_withdrawals_provider_state_check CHECK (provider_state IN ('inflight','failed','unknown','ok','pending_provider'));

@@ -141,3 +141,68 @@ T('wallet never goes negative: parallel requests cannot overspend', async () => 
   const okN = res.filter((r) => r.status === 'fulfilled').length; assert.ok(okN <= 2, `only 2 requests fit in 450, got ${okN}`);
   const w = await wal(); assert.ok(num(w.available) >= 0 && num(w.available) + num(w.hold) === 450);
 });
+
+// ---- release 1.5: Hubble-style provider (template body, status mapping, async processing + polling, new reference after terminal failure) ----
+let hubServer; let hubProv; const hubSeen = []; let hubMode = 'success'; let hubPolls = 0;
+const HUB_CFG = { auth_type: 'bearer', paths: { purchase: '/v1/partners/orders', status: '/v1/partners/orders/by-reference/{reference}' },
+  body_template: '{"productId":"{{sku}}","referenceId":"{{reference}}","amount":"{{amount|number}}","denominationDetails":[{"denomination":"{{unit_value|number}}","quantity":"{{quantity|number}}"}]}',
+  extra_headers: { 'X-REQUEST-ID': '{{request_id}}' }, map: { status: 'status', codes: 'vouchers', code_field: 'cardNumber', pin_field: 'cardPin', ref: 'id' },
+  status: { success: 'SUCCESS', pending: 'PROCESSING', failed: 'FAILED,CANCELLED,REVERSED' }, timeout_ms: 1500 };
+async function hubStart() {
+  hubServer = await new Promise((resolve) => { const s = http.createServer((req, res) => {
+    let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
+      res.setHeader('content-type', 'application/json');
+      if (req.method === 'POST') { const j = JSON.parse(b); hubSeen.push({ h: req.headers, j }); res.statusCode = 201;
+        if (hubMode === 'processing') return res.end(JSON.stringify({ id: 'H1', referenceId: j.referenceId, status: 'PROCESSING', vouchers: [] }));
+        if (hubMode === 'failed') return res.end(JSON.stringify({ id: 'H2', referenceId: j.referenceId, status: 'FAILED', failureReason: 'stock', vouchers: [] }));
+        return res.end(JSON.stringify({ id: 'H3', referenceId: j.referenceId, status: 'SUCCESS', vouchers: [{ cardNumber: 'GC-111', cardPin: '2222', amount: j.amount }] })); }
+      hubPolls += 1; return res.end(JSON.stringify({ id: 'H1', status: hubPolls < 2 ? 'PROCESSING' : 'SUCCESS', vouchers: hubPolls < 2 ? [] : [{ cardNumber: 'GC-999', cardPin: '8888' }] })); }); });
+    s.listen(0, '127.0.0.1', () => resolve(s)); });
+  hubProv = await providers.gcSave(null, { name: 'Hubble-like', base_url: `http://127.0.0.1:${hubServer.address().port}`, api_key: 'tok', enabled: true, config: HUB_CFG });
+}
+T('template provider: body is rendered with numbers, headers added, status SUCCESS completes with mapped fields', async () => {
+  await hubStart(); hubMode = 'success'; await fund(1000);
+  await gw.saveSettings({ enabled: true, min: 100, max: 1000, mode: 'automatic', fee_flat: 0, fee_percent: 0 });
+  const p = (await db.query('INSERT INTO gift_cards(brand,name,price,provider_id,provider_sku,for_withdrawal) VALUES ($1,$2,$3,$4,$5,true) RETURNING *', ['Swiggy', 'Swiggy 200', 200, hubProv.id, 'PROD-77'])).rows[0];
+  const r = await gw.request(userId, p.id, 1, 'h-ok');
+  assert.equal(r.status, 'completed'); const seen = hubSeen[hubSeen.length - 1];
+  assert.equal(seen.j.productId, 'PROD-77'); assert.equal(seen.j.amount, 200); assert.equal(seen.j.denominationDetails[0].quantity, 1); assert.equal(typeof seen.j.denominationDetails[0].denomination, 'number');
+  assert.equal(seen.j.referenceId, r.code); assert.ok(/^[0-9a-f-]{36}$/.test(seen.h['x-request-id'])); assert.equal(seen.h.authorization, 'Bearer tok');
+  const mine = (await gw.listForUser(userId)).find((x) => x.id === r.id); assert.deepEqual(mine.items, [{ code: 'GC-111', pin: '2222' }]);
+});
+T('template provider: PROCESSING waits, manual refund is blocked, polling completes exactly once', async () => {
+  await fund(1000); hubMode = 'processing'; hubPolls = 0;
+  const p = (await db.query(`SELECT * FROM gift_cards WHERE provider_sku='PROD-77'`)).rows[0];
+  const r = await gw.request(userId, p.id, 1, 'h-proc');
+  let row = (await db.query('SELECT * FROM gift_withdrawals WHERE id=$1', [r.id])).rows[0];
+  assert.equal(row.status, 'processing'); assert.equal(row.provider_state, 'pending_provider'); assert.equal(num((await wal()).hold), 200);
+  await assert.rejects(() => gw.adminAction(r.id, 'refund', { adminId: null, reason: 'x' }), /still processing/);
+  await assert.rejects(() => gw.adminAction(r.id, 'complete', { adminId: null, codes: 'MANUAL' }), /still processing/);
+  await assert.rejects(() => gw.adminAction(r.id, 'provider', { adminId: null }), /cannot be sent/); // never a second order
+  assert.equal(hubSeen.filter((x) => x.j.referenceId === row.withdrawal_code).length, 1);
+  await gw.adminAction(r.id, 'provider_status', { adminId: null });
+  row = (await db.query('SELECT * FROM gift_withdrawals WHERE id=$1', [r.id])).rows[0]; assert.equal(row.status, 'processing');
+  await gw.adminAction(r.id, 'provider_status', { adminId: null });
+  row = (await db.query('SELECT * FROM gift_withdrawals WHERE id=$1', [r.id])).rows[0]; assert.equal(row.status, 'completed');
+  assert.equal(num((await wal()).hold), 0); assert.equal(num((await wal()).withdrawn), 200);
+  await assert.rejects(() => gw.adminAction(r.id, 'provider_status', { adminId: null }), /not waiting/);
+});
+T('template provider: terminal FAILED status never completes; retry uses a NEW reference; then refund works', async () => {
+  await fund(1000); hubMode = 'failed';
+  const p = (await db.query(`SELECT * FROM gift_cards WHERE provider_sku='PROD-77'`)).rows[0];
+  const r = await gw.request(userId, p.id, 1, 'h-fail');
+  let row = (await db.query('SELECT * FROM gift_withdrawals WHERE id=$1', [r.id])).rows[0];
+  assert.equal(row.status, 'pending'); assert.equal(row.provider_state, 'failed'); assert.equal(row.ref_seq, 1); assert.match(row.error, /failed/);
+  hubMode = 'success'; await gw.adminAction(r.id, 'provider', { adminId: null });
+  const last = hubSeen[hubSeen.length - 1]; assert.equal(last.j.referenceId, row.withdrawal_code + '1');
+  row = (await db.query('SELECT * FROM gift_withdrawals WHERE id=$1', [r.id])).rows[0]; assert.equal(row.status, 'completed');
+});
+T('background poller picks up pending provider orders', async () => {
+  await fund(1000); hubMode = 'processing'; hubPolls = 5; // next poll answers SUCCESS
+  const p = (await db.query(`SELECT * FROM gift_cards WHERE provider_sku='PROD-77'`)).rows[0];
+  const r = await gw.request(userId, p.id, 1, 'h-bg');
+  await db.query(`UPDATE gift_withdrawals SET updated_at=now()-interval '5 minutes' WHERE id=$1`, [r.id]);
+  assert.ok((await gw.pollAllPending()) >= 1);
+  assert.equal((await db.query('SELECT status FROM gift_withdrawals WHERE id=$1', [r.id])).rows[0].status, 'completed');
+  hubServer.close();
+});

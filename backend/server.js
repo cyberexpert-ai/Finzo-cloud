@@ -77,6 +77,7 @@ async function main() {
       try { bots.push(require(`../bot/${name}`).start(app)); } catch (e) { console.error(`[${name}] failed to start:`, e.message); }
     }
   }
+  setInterval(() => { require('./services/giftWithdrawals').pollAllPending().catch((e) => console.error('provider poll failed:', e.message)); }, 120000).unref();
   server.listen(config.port, () => console.log(`FINZO CLOUD listening on ${config.port}`));
 
   const shutdown = async (sig) => {

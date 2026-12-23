@@ -102,3 +102,19 @@ test('ifsc: valid, invalid format, not found, outage, timeout', async () => {
   s.close(); delete process.env.IFSC_API_BASE;
   assert.equal((await ifsc.lookup('SBIN0000001', { timeoutMs: 800 })).status === 'ok', false); // nothing listening: must not invent details
 });
+test('provider: OAuth client credentials fetches a token once and sends it as Bearer', async () => {
+  let tokenCalls = 0; let auth; let tokenBody;
+  const { s, url } = await server((req, res) => { let b = ''; req.on('data', (d) => { b += d; }); req.on('end', () => {
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/oauth/token') { tokenCalls += 1; tokenBody = JSON.parse(b); return res.end(JSON.stringify({ access_token: 'TOK123', expires_in: 3600 })); }
+    auth = req.headers.authorization; return res.end('{"ok":true}'); }); });
+  const c = cfg(url, { auth_type: 'oauth_client', oauth: { token_path: '/oauth/token', extra: { audience: 'https://x' } } }, 'cid:csecret');
+  await providers.requestJson(c, 'purchase', {}); await providers.requestJson(c, 'purchase', {});
+  s.close(); assert.equal(tokenCalls, 1); assert.equal(auth, 'Bearer TOK123');
+  assert.equal(tokenBody.client_id, 'cid'); assert.equal(tokenBody.client_secret, 'csecret'); assert.equal(tokenBody.audience, 'https://x');
+});
+test('provider: template rendering keeps number types and rejects invalid JSON templates', () => {
+  const out = providers.renderTemplate('{"a":"{{n|number}}","b":"x-{{r}}","c":[{"q":"{{n|number}}"}]}', { n: 5, r: 'R1' });
+  assert.deepEqual(out, { a: 5, b: 'x-R1', c: [{ q: 5 }] });
+  assert.throws(() => providers.sanitizeConfig({ body_template: '{bad' }), /valid JSON/);
+});

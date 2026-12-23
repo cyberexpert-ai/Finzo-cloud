@@ -93,7 +93,7 @@
         <label>Gift card</label><select id="gwp"></select>
         <label>Quantity</label><input id="gwq" type="number" min="1" value="1">
         <div id="gwbrk" class="card"></div><div id="err" class="err"></div><button id="gwgo">Confirm withdrawal</button></div>`;
-    const hist = tbl(['Order ID', 'Gift card', 'Qty', 'Value', 'Fee', 'Status', 'Date', 'Details'], list.map((w) => `<tr><td><span class="mono">${esc(w.code)}</span></td><td>${esc(w.card_name)}</td><td>${w.quantity}</td><td>${money(w.value)}</td><td>${money(w.fee)}</td><td>${badge(w.status)}${w.rejection_reason ? `<br><small>${esc(w.rejection_reason)}</small>` : ''}</td><td>${dt(w.created_at)}</td><td>${w.items ? `<button class="sec gwv" data-c="${esc(w.code)}">View code</button>` : '-'}</td></tr>`));
+    const hist = tbl(['Order ID', 'Gift card', 'Qty', 'Value', 'Fee', 'Status', 'Date', 'Details'], list.map((w) => `<tr><td><span class="mono">${esc(w.code)}</span></td><td>${esc(w.card_name)}</td><td>${w.quantity}</td><td>${money(w.value)}</td><td>${money(w.fee)}</td><td>${badge(w.status)}${w.rejection_reason ? `<br><small>${esc(w.rejection_reason)}</small>` : ''}</td><td>${date(w.created_at)}</td><td>${w.items ? `<button class="sec gwv" data-c="${esc(w.code)}">View code</button>` : '-'}</td></tr>`));
     P.giftwd._o = o; P.giftwd._list = list;
     return `<h1>Gift Card Withdrawal</h1>${form}<h2>My gift card withdrawals</h2>${hist}`;
   };
@@ -140,4 +140,29 @@
       };
     };
   }
+})();
+// ---- release 1.5: user dashboard ----
+(function () {
+  const ICO = { sell: IC.plus, wallet: IC.wallet, gift: IC.wallet, bulk: IC.list, ref: IC.users, help: IC.help, bell: IC.bell };
+  const qa = (h, l, i) => `<a href="#/${h}">${icon(i)}<span>${l}</span></a>`;
+  const bars = (arr, cls, fmt) => { const m = Math.max(1, ...arr.map((x) => x.value)); return `<div class="bars ${cls || ''}">${arr.map((x) => `<i style="height:${Math.max(3, Math.round((x.value / m) * 100))}%" data-t="${esc(x.day.slice(5))}: ${fmt ? fmt(x.value) : x.value}"></i>`).join('')}</div><div class="axis"><span>${esc(arr[0].day.slice(5))}</span><span>${esc(arr[arr.length - 1].day.slice(5))}</span></div>`; };
+  const donut = (parts) => { const tot = parts.reduce((a, b) => a + b.n, 0); if (!tot) return '<p class="empty">No listings yet.</p>'; let acc = 0; const seg = parts.filter((p) => p.n).map((p) => { const s = acc; acc += (p.n / tot) * 100; return `${p.c} ${s}% ${acc}%`; }).join(','); return `<div class="donut" style="background:conic-gradient(${seg})" data-c="${tot}"></div><div class="legend">${parts.map((p) => `<span><i style="background:${p.c}"></i>${p.l}: <b>${p.n}</b></span>`).join('')}</div>`; };
+  P.dashboard = async () => {
+    const d = await api('/dashboard2'); const w = d.wallet; const L = d.listings; const hour = new Date().getHours();
+    const hi = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    let tgCard = ''; try { tgCard = !S.telegram && !tg && CFG.telegram.seller ? '<div class="card tgcard"><b>Connect Telegram in one tap</b><p>Get notifications and use the bots with this account. No code needed.</p><button id="tgconnect">Connect Telegram</button></div>' : ''; } catch { /* optional */ }
+    const steps = [[d.hasPayout, 'Add a payout method', 'payout'], [L.total > 0, 'Submit your first listing', 'sell'], [d.referrals > 0, 'Invite a friend with your referral link', 'referrals'], [Number(w.withdrawn) > 0, 'Make your first withdrawal', 'payout']];
+    const done = steps.filter((s) => s[0]).length;
+    return `<div class="dh"><div><h1>${hi}, ${esc(((typeof S !== 'undefined' && S.user && S.user.full_name) || '').split(' ')[0] || 'there')}</h1><p>Here is your account at a glance.</p></div><div class="row"><a class="btn sec" href="/api/statement.csv">Download statement</a><a class="btn" href="#/sell">Sell a service</a></div></div>${tgCard}
+    <div class="hero-card"><div><small>Available balance</small><div class="big">${money(w.available)}</div><small>${money(w.hold)} on hold · ${money(w.withdrawn)} withdrawn so far</small></div><div class="row"><a class="btn" href="#/payout">Withdraw</a><a class="btn" href="#/giftwd">Gift card</a></div></div>
+    <div class="kpis"><div class="kpi"><span>Lifetime earnings</span><b>${money(w.lifetime || w.total_earnings)}</b></div><div class="kpi info"><span>Earned, last 14 days</span><b>${money(d.earned14)}</b></div><div class="kpi warn"><span>Listings in review</span><b>${L.pending + L.under_review}</b><a href="#/listings"></a></div><div class="kpi vio"><span>Approval rate</span><b>${d.approvalRate === null ? '-' : d.approvalRate + '%'}</b></div><div class="kpi info"><span>Referrals</span><b>${d.referrals}</b><a href="#/referrals"></a></div><div class="kpi"><span>Unread notifications</span><b>${d.unread}</b><a href="#/notifications"></a></div></div>
+    <div class="qa">${qa('sell', 'Sell', ICO.sell)}${qa('bulk', 'Bulk upload', ICO.bulk)}${qa('payout', 'Withdraw', ICO.wallet)}${qa('giftwd', 'Gift card', ICO.gift)}${qa('referrals', 'Refer and earn', ICO.ref)}${qa('help', 'Help', ICO.help)}</div>
+    <div class="dgrid"><div class="dcard"><h3>Earnings, last 14 days</h3>${bars(d.earnings, '', money)}</div><div class="dcard"><h3>Listings by status</h3>${donut([{ l: 'Approved', n: L.approved, c: '#10b981' }, { l: 'Paid', n: L.paid, c: '#3b82f6' }, { l: 'In review', n: L.pending + L.under_review, c: '#f59e0b' }, { l: 'Rejected', n: L.rejected, c: '#ef4444' }])}</div></div>
+    <div class="dgrid"><div class="dcard"><h3>Recent listings <a href="#/listings">View all</a></h3>${d.recentListings.length ? `<table class="mini"><tr><th>ID</th><th>Service</th><th>Price</th><th>Status</th></tr>${d.recentListings.map((x) => `<tr><td><span class="mono">${esc(x.listing_code)}</span></td><td>${esc(x.service_name)}</td><td>${money(x.price)}</td><td>${badge(x.status)}</td></tr>`).join('')}</table>` : '<p class="empty">Nothing yet. Your first listing takes about a minute.</p>'}</div>
+    <div class="dcard"><h3>Getting started <small>${done}/${steps.length}</small></h3><ul class="steps">${steps.map(([ok, t, h]) => `<li class="${ok ? 'done' : ''}"><span class="tick">${ok ? '&#10003;' : ''}</span>${ok ? esc(t) : `<a href="#/${h}">${esc(t)}</a>`}</li>`).join('')}</ul></div></div>
+    <div class="dcard"><h3>Recent withdrawals <a href="#/withdrawals">View all</a></h3>${d.payouts.length ? `<table class="mini"><tr><th>Order ID</th><th>Method</th><th>Amount</th><th>Status</th><th>Date</th></tr>${d.payouts.map((x) => `<tr><td><span class="mono">${esc(x.code)}</span></td><td>${esc(x.method)}</td><td>${money(x.amount)}</td><td>${badge(x.status)}</td><td>${date(x.created_at)}</td></tr>`).join('')}</table>` : '<p class="empty">No withdrawals yet.</p>'}</div>`;
+  };
+  const _bind = P.dashboard.bind;
+  P.dashboard.bind = () => { const b = document.getElementById('tgconnect'); if (b) b.onclick = async () => { try { const r = await api('/auth/telegram/link-url', { method: 'POST' }); window.open(r.url, '_blank', 'noopener'); } catch (e) { alert(e.message); } }; };
+  void _bind;
 })();

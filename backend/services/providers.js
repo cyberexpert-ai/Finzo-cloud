@@ -7,7 +7,7 @@ const net = require('net');
 const db = require('../db');
 const { encrypt, decrypt } = require('./crypto');
 const KINDS = ['giftcard', 'payout', 'upi_verify'];
-const AUTH_TYPES = ['header', 'bearer', 'basic', 'query', 'none'];
+const AUTH_TYPES = ['header', 'bearer', 'basic', 'query', 'oauth_client', 'none'];
 const allowPrivate = () => process.env.ALLOW_PRIVATE_PROVIDER_HOSTS === 'true';
 
 function isPrivateIp(ip) {
@@ -52,7 +52,58 @@ function sanitizeConfig(cfg) {
     timeout_ms: Math.min(60000, Math.max(1000, Number(cfg.timeout_ms) || 15000)),
     retries: Math.min(2, Math.max(0, Number(cfg.retries) || 0)),
     retry_safe: cfg.retry_safe === true || cfg.retry_safe === 'true',
+    body_template: cleanTemplate(cfg.body_template),
+    extra_headers: Object.fromEntries(Object.entries(cfg.extra_headers || {}).filter(([k, v]) => /^[A-Za-z0-9-]{1,40}$/.test(k) && !/^(host|content-length|authorization)$/i.test(k) && String(v).length <= 120).slice(0, 5)),
+    oauth: {
+      token_path: /^\/[\w\-./]{0,100}$/.test((cfg.oauth || {}).token_path || '') ? cfg.oauth.token_path : '',
+      token_url: /^https:\/\/[\w.\-]+(:\d+)?\/[\w\-./]{0,100}$/.test((cfg.oauth || {}).token_url || '') ? cfg.oauth.token_url : '',
+      token_field: /^[\w.\-]{1,40}$/.test((cfg.oauth || {}).token_field || '') ? cfg.oauth.token_field : 'access_token',
+      extra: Object.fromEntries(Object.entries((cfg.oauth || {}).extra || {}).filter(([k, v]) => /^[\w-]{1,30}$/.test(k) && String(v).length <= 200).slice(0, 4)),
+    },
+    status: Object.fromEntries(['success', 'pending', 'failed'].map((k) => [k, String(((cfg.status || {})[k]) || '').toUpperCase().replace(/[^A-Z0-9_,\- ]/g, '').slice(0, 100)])),
   };
+}
+function cleanTemplate(t) {
+  if (t === undefined || t === null || t === '') return '';
+  const str = typeof t === 'string' ? t : JSON.stringify(t);
+  if (str.length > 2000) throw new Error('Request body template is too long');
+  try { JSON.parse(str); } catch { throw new Error('Request body template must be valid JSON'); }
+  return str;
+}
+
+/** Fill {{name}} / {{name|number}} placeholders. A value that is exactly one placeholder keeps its type. */
+function renderTemplate(str, vars) {
+  const fill = (v) => {
+    if (typeof v === 'string') {
+      const m = /^\{\{(\w+)(\|number)?\}\}$/.exec(v);
+      if (m) { const x = vars[m[1]]; return m[2] ? Number(x) : x; }
+      return v.replace(/\{\{(\w+)\}\}/g, (_a, k) => (vars[k] === undefined ? '' : String(vars[k])));
+    }
+    if (Array.isArray(v)) return v.map(fill);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)]));
+    return v;
+  };
+  return fill(JSON.parse(str));
+}
+
+const tokenCache = new Map();
+async function oauthToken(cfg, key) {
+  const c = cfg.config || {}; const o = c.oauth || {};
+  const cacheKey = `${cfg.base_url}|${require('crypto').createHash('sha256').update(key).digest('hex')}`;
+  const hit = tokenCache.get(cacheKey); if (hit && hit.exp > Date.now()) return hit.token;
+  const i = key.indexOf(':'); if (i < 1) throw new ProviderError('For OAuth the API key must be stored as client_id:client_secret');
+  const url = o.token_url || `${cfg.base_url}${o.token_path || '/oauth/token'}`;
+  await assertSafeUrl(url);
+  let res;
+  try {
+    res = await fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(c.timeout_ms || 15000), headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ grant_type: 'client_credentials', client_id: key.slice(0, i), client_secret: key.slice(i + 1), ...(o.extra || {}) }) });
+  } catch { throw new ProviderError('Could not get a token from the provider', { outcome: 'error' }); }
+  const j = await res.json().catch(() => null);
+  const token = j && getPath(j, o.token_field || 'access_token');
+  if (!res.ok || !token) throw new ProviderError(`Provider token request failed (${res.status})`, { status: res.status });
+  tokenCache.set(cacheKey, { token: String(token), exp: Date.now() + Math.max(30, Number(j.expires_in) || 300) * 1000 - 60000 });
+  return String(token);
 }
 
 async function saveConfig(kind, { name, base_url, api_key, config, enabled }) {
@@ -91,6 +142,8 @@ async function logCall(row) {
 async function once(cfg, method, path, payload) {
   const key = cfg.encrypted_key ? decrypt(cfg.encrypted_key).k : '';
   const a = authFor(cfg, key);
+  if ((cfg.config || {}).auth_type === 'oauth_client') a.headers.Authorization = `Bearer ${await oauthToken(cfg, key)}`;
+  const xh = {}; for (const [k, v] of Object.entries((cfg.config || {}).extra_headers || {})) xh[k] = String(v).replace(/\{\{request_id\}\}/g, require('crypto').randomUUID());
   const full = new URL(`${cfg.base_url}${path || ''}`);
   if (a.query) full.searchParams.set(a.query[0], a.query[1]);
   await assertSafeUrl(full.toString());
@@ -98,7 +151,7 @@ async function once(cfg, method, path, payload) {
   try {
     res = await fetch(full, {
       method, redirect: 'error', signal: AbortSignal.timeout((cfg.config || {}).timeout_ms || 15000),
-      headers: { Accept: 'application/json', ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}), ...a.headers },
+      headers: { Accept: 'application/json', ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}), ...xh, ...a.headers },
       body: method === 'POST' ? JSON.stringify(payload || {}) : undefined,
     });
   } catch (e) {
@@ -113,13 +166,15 @@ async function once(cfg, method, path, payload) {
 /** POST JSON with timeout, optional safe retries and a log row. Returns parsed JSON; throws ProviderError. */
 async function requestJson(cfg, op, payload, meta = {}) {
   if (!cfg || !cfg.enabled || !cfg.base_url) throw new ProviderError('Provider is not enabled');
-  const p = ((cfg.config || {}).paths || {})[op];
+  let p = ((cfg.config || {}).paths || {})[op];
   if (!p) throw new ProviderError(`Provider path for "${op}" is not set`);
+  p = p.replace(/\{(\w+)\}/g, (_a, k) => encodeURIComponent((meta.vars || {})[k] ?? ''));
+  const method = meta.method || 'POST';
   const tries = 1 + ((cfg.config || {}).retry_safe ? (cfg.config || {}).retries || 0 : 0); // retry only when the admin states the provider de-duplicates by reference
   const started = Date.now(); let last;
   for (let i = 0; i < tries; i += 1) {
     try {
-      const r = await once(cfg, 'POST', p, payload);
+      const r = await once(cfg, method, p, payload);
       if (!r.ok) { last = new ProviderError(`Provider responded ${r.status}`, { status: r.status }); if (r.status >= 500 && i < tries - 1) continue; throw last; }
       if (!r.json || typeof r.json !== 'object') throw new ProviderError('Provider returned a non-JSON response', { status: r.status });
       await logCall({ ...meta, kind: meta.kind, op, outcome: 'ok', httpStatus: r.status, ms: Date.now() - started });
@@ -173,4 +228,4 @@ async function gcSave(id, { name, base_url, api_key, config, enabled }) {
 }
 async function gcDelete(id) { await db.query('DELETE FROM gift_card_providers WHERE id=$1', [id]); }
 
-module.exports = { gcList, gcGet, gcSave, gcDelete, ProviderError, requestJson, testConnection, logCall, AUTH_TYPES, sanitizeConfig, KINDS, getConfig, publicConfig, saveConfig, isEnabled, callJson, mapped, getPath, assertSafeUrl, isPrivateIp };
+module.exports = { renderTemplate, gcList, gcGet, gcSave, gcDelete, ProviderError, requestJson, testConnection, logCall, AUTH_TYPES, sanitizeConfig, KINDS, getConfig, publicConfig, saveConfig, isEnabled, callJson, mapped, getPath, assertSafeUrl, isPrivateIp };

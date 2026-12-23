@@ -11,6 +11,12 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 const postLimit = rateLimit({ windowMs: 60 * 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => (req.user ? req.user.id : req.ip), validate: false, message: { error: 'Too many requests, try again later' } });
 const ifscLimit = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => (req.user ? req.user.id : req.ip), validate: false, message: { error: 'Too many lookups, try again shortly' } });
 
+router.get('/dashboard2', requireUser, wrap(async (req, res) => { res.set('Cache-Control', 'no-store'); res.json(await require('../services/dashboards').forUser(req.user.id)); }));
+router.get('/statement.csv', requireUser, wrap(async (req, res) => {
+  const rows = (await require('../db').query(`SELECT created_at, type, amount, reference, status FROM transactions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 5000`, [req.user.id])).rows;
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="statement.csv"', 'Cache-Control': 'no-store' });
+  res.send(require('../services/csv').toCsv(rows.length ? rows : [{ created_at: '', type: '', amount: '', reference: '', status: '' }]));
+}));
 router.get('/giftwd/options', requireUser, wrap(async (req, res) => res.json(await gw.options(req.user.id))));
 router.post('/giftwd/quote', requireUser, wrap(async (req, res) => { const q = await gw.quote(req.body?.productId, req.body?.quantity || 1); res.json({ value: q.value, fee: q.fee, total: q.total, min: q.settings.min, max: q.settings.max }); }));
 router.post('/giftwd', requireUser, postLimit, wrap(async (req, res) => {
